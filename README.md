@@ -8,11 +8,11 @@ A mobile-first café operations PWA for Selero Coffee. The app has an explicitly
 2. Run `npm install` and then `npm run dev` in this folder.
 3. Choose **Explore sample workspace** to preview the app without an account.
 
-No Supabase account, payment, credentials, or deployment is needed to preview the sample workspace.
+No Supabase account, payment, or credentials are needed to preview the sample workspace.
 
 ## Connect Supabase
 
-Create a Supabase project, then run `supabase/migrations/202612020001_initial_schema.sql` in its SQL Editor. The schema uses PostgreSQL row-level security and Asia/Jayapura / IDR business defaults. Sales and recipe deductions run in one database transaction; a cashier cannot submit a sale without an open shift or enough stock.
+Create a Supabase project, then run both SQL files in `supabase/migrations` in timestamp order in its SQL Editor. They set up PostgreSQL row-level security, Asia/Jayapura / IDR business defaults, business-scoped recipe and inventory references, and protected shift RPCs. Sales and recipe deductions run in one database transaction; a cashier cannot submit a sale without an open shift or enough stock.
 
 Create the first admin without putting a password or service key in this project:
 
@@ -44,7 +44,7 @@ Create the first admin without putting a password or service key in this project
 
 ## Current scope and limits
 
-Sample workspace changes are kept in React state for that browser session; they are not synced across devices. In the live Supabase workspace, menu setup and staff invitations are currently completed in Supabase's Table Editor/Auth dashboard. Report charts and sales comparisons still use clearly identified illustrative trend data; use the transaction and expense tables for exact actual totals. This folder contains no real account credentials and has not been deployed. Netlify states its Free plan permits commercial projects, subject to its plan limits. Its current Free plan has a monthly credit cap and no service-level commitment, so evaluate reliability before using it as the sole host for daily POS operations. Supabase Free projects can pause after one week of inactivity. No host or paid service has been activated here.
+The public preview is available at https://selero-coffee-os.ahmad-aloul-2005.chatgpt.site. It runs the explicitly labeled sample workspace only. No Supabase project is connected, no real business records or credentials are included, and the app is not ready for live sales yet. Sample workspace changes stay in that browser session and do not sync across devices. In a connected Supabase workspace, menu setup and staff invitations are completed in Supabase's Table Editor/Auth dashboard. Report charts and sales comparisons still use clearly identified illustrative trend data; use the transaction and expense tables for exact actual totals. For day-to-day POS use, connect a Supabase project, create the admin and cashier profiles, and enter the cafe's real products, recipes, stock, and prices first.
 
 ## Build
 
