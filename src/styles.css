@@ -38,3 +38,5 @@
 .login-bottom{font-size:11px}
 @media(max-width:700px){.login-page{padding:22px 18px 18px}.login-mobile-brand{margin:4px 0 34px}.login-form{max-width:420px}.login-panel{padding:0}.login-form h2{font-size:36px}.login-bottom{margin-top:34px}}
 @media(max-width:380px){.login-page{padding:16px}.login-mobile-brand{margin-bottom:26px}.login-form h2{font-size:32px}.login-form>p{margin-bottom:18px}}
+:root{--coffee-cream:#f3ecdf}.cream{background:#f3ecdf}.lavender{background:#e8e1f1}.lemon{background:#f2eccb}
+
