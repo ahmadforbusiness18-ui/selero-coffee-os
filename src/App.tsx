@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, Boxes, CalendarDays, Check, ChevronDown, CircleDollarSign, Clock3, Coffee, CreditCard, FileBarChart, Globe2, LayoutDashboard, LogOut, Menu, Minus, Plus, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, UserRound, Users, Wallet, X } from 'lucide-react'
+import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, Boxes, CalendarDays, Check, ChevronDown, CircleDollarSign, Clock3, Coffee, CreditCard, Eye, EyeOff, FileBarChart, Globe2, LayoutDashboard, LoaderCircle, LogOut, Menu, Minus, Plus, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, UserRound, Users, Wallet, X } from 'lucide-react'
 import { LiveDashboard, LiveExpenses, LiveInventory, LiveReports, LiveTeam } from './LiveModules'
+import { canAccessWorkspace, createAuthStorage, signInWithIdentifier } from './auth-utils.js'
 
 type Role = 'admin' | 'cashier'
 type Page = 'overview' | 'pos' | 'inventory' | 'expenses' | 'shifts' | 'reports' | 'team' | 'activity'
@@ -49,7 +50,76 @@ const translations: Record<Lang, Record<string, string>> = {
   ar: { overview: 'نظرة عامة', pos: 'نقطة البيع', inventory: 'المخزون', expenses: 'المصروفات', shifts: 'الورديات', reports: 'التقارير', team: 'الفريق', activity: 'سجل النشاط', welcome: 'صباح الخير', subtitle: 'إليك ملخص عملك اليوم.', revenue: 'مبيعات اليوم', orders: 'إجمالي الطلبات', expensesToday: 'المصروفات', net: 'صافي الدخل', recent: 'أحدث المعاملات', seeAll: 'عرض الكل', stockAlert: 'بحاجة لإعادة التخزين', stockSub: 'مواد قاربت على النفاد', topProducts: 'الأكثر مبيعاً', week: 'مبيعات هذا الأسبوع', newSale: 'طلب جديد', all: 'الكل', signature: 'المميزة', coffee: 'قهوة', noncoffee: 'غير القهوة', snack: 'وجبات خفيفة', pay: 'إتمام الدفع', cart: 'طلبك', empty: 'أضف منتجات للبدء', cash: 'نقداً', qris: 'QRIS', search: 'ابحث عن منتج...', admin: 'مسؤول', cashier: 'كاشير', sample: 'بيانات تجريبية', noBackend: 'وضع تجريبي · بيانات محفوظة على هذا الجهاز', logout: 'إنهاء التجربة', addExpense: 'إضافة مصروف', amount: 'المبلغ', title: 'الوصف', category: 'الفئة', save: 'حفظ', cancel: 'إلغاء', addStock: 'إضافة مخزون', beginShift: 'بدء الوردية', endShift: 'إنهاء الوردية', open: 'مفتوح', closed: 'لم تبدأ', roleNote: 'عرض المسؤول', date: 'اليوم', status: 'الحالة', low: 'منخفض', inStock: 'متوفر', sold: 'مباع', loyalty: 'الولاء', loyaltySub: 'اشترِ 5 مشروبات واحصل على السادس مجاناً', customers: 'عملاء نشطون', staff: 'الفريق', recentLogs: 'النشاط الأخير', noLogs: 'سيظهر النشاط هنا', weekday: 'الاثنين', month: 'هذا الشهر', total: 'الإجمالي' },
 }
 const hasSupabase = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
-const supabase: SupabaseClient | null = hasSupabase ? createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY) : null
+const rememberStorageKey = 'selero-remember-session'
+const authStorage = createAuthStorage({
+  getPreference: () => window.localStorage.getItem(rememberStorageKey) !== 'false',
+  getPersistentStorage: () => window.localStorage,
+  getSessionStorage: () => window.sessionStorage,
+})
+const supabase: SupabaseClient | null = hasSupabase
+  ? createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+      auth: { storage: authStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    })
+  : null
+
+type LoginPageProps = {
+  identifier: string
+  onIdentifierChange: (value: string) => void
+  password: string
+  onPasswordChange: (value: string) => void
+  showPassword: boolean
+  onTogglePassword: () => void
+  rememberMe: boolean
+  onRememberChange: (value: boolean) => void
+  loginLoading: boolean
+  loginError: string
+  hasSupabase: boolean
+  onSubmit: (event: React.FormEvent) => void
+  onExploreSample: () => void
+}
+
+function LoginPage(props: LoginPageProps) {
+  return <div className="login-page">
+    <div className="login-art">
+      <div className="brand-lockup"><div className="brand-mark"><Coffee size={22} /></div><span>SELERO <i>COFFEE</i></span></div>
+      <div className="login-art-copy">
+        <span className="eyebrow light"><Sparkles size={13} /> YOUR COFFEE, IN GOOD HANDS</span>
+        <h1>A little more<br /><em>in control.</em></h1>
+        <p>Every order, every bean, every shift — all in one calm place.</p>
+        <div className="coffee-stamp">S<span>·</span>C</div>
+      </div>
+      <div className="art-footer"><span>Built for the everyday ritual.</span><span>01 — 26</span></div>
+    </div>
+    <div className="login-panel">
+      <div className="login-mobile-brand"><div className="brand-mark"><Coffee size={19} /></div><span>SELERO <i>COFFEE</i></span></div>
+      <form className="login-form" onSubmit={props.onSubmit} aria-busy={props.loginLoading}>
+        <span className="eyebrow">SELERO COFFEE OS</span>
+        <h2>Welcome back<span>.</span></h2>
+        <p>Sign in to continue to your workspace.</p>
+        <label htmlFor="selero-username">Username</label>
+        <input id="selero-username" type="text" autoComplete="username" value={props.identifier} onChange={event => props.onIdentifierChange(event.target.value)} placeholder="Enter your username" required disabled={props.loginLoading} aria-invalid={Boolean(props.loginError)} />
+        <small className="login-help">Staff: use <b>staff01</b> or <b>staff02</b>. Admin: enter your existing email.</small>
+        <label htmlFor="selero-password">Password</label>
+        <div className="password-field">
+          <input id="selero-password" type={props.showPassword ? 'text' : 'password'} autoComplete="current-password" value={props.password} onChange={event => props.onPasswordChange(event.target.value)} placeholder="Enter your password" required disabled={props.loginLoading} aria-invalid={Boolean(props.loginError)} />
+          <button className="password-toggle" type="button" onClick={props.onTogglePassword} aria-label={props.showPassword ? 'Hide password' : 'Show password'} aria-pressed={props.showPassword} disabled={props.loginLoading}>{props.showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+        </div>
+        <div className="login-options">
+          <label className="remember-option"><input type="checkbox" checked={props.rememberMe} onChange={event => props.onRememberChange(event.target.checked)} /><span>Remember me</span></label>
+        </div>
+        {props.loginError && <div className="login-error" role="alert" aria-live="polite">{props.loginError}</div>}
+        <button className="primary-btn full-btn login-submit" type="submit" disabled={props.loginLoading}>
+          {props.loginLoading ? <><LoaderCircle size={17} className="login-spinner" /> Signing in…</> : <>Sign in <ArrowUpRight size={16} /></>}
+        </button>
+        {!props.hasSupabase && <div className="setup-hint"><ShieldCheck size={15} /><span>Supabase is not configured. Set the project URL and publishable key.</span></div>}
+        <div className="login-divider"><span>OR PREVIEW</span></div>
+        <button type="button" className="demo-btn" onClick={props.onExploreSample}><LayoutDashboard size={16} /> Explore sample workspace</button>
+        <small className="login-sample-note">Demo uses sample data only. No real account required.</small>
+        <div className="login-bottom">© 2026 SELERO COFFEE <span>·</span> Made with care in Indonesia</div>
+      </form>
+    </div>
+  </div>
+}
 
 export default function App() {
   const [session, setSession] = useState<any>(null)
@@ -58,9 +128,16 @@ export default function App() {
   const [liveName, setLiveName] = useState('')
   const [team, setTeam] = useState<any[]>([])
   const [loading, setLoading] = useState(Boolean(supabase))
+  const [workspaceLoading, setWorkspaceLoading] = useState(false)
+  const [workspaceAuthorized, setWorkspaceAuthorized] = useState(false)
+  const [loginLoading, setLoginLoading] = useState(false)
   const [loginError, setLoginError] = useState('')
-  const [email, setEmail] = useState('')
+  const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [rememberMe, setRememberMe] = useState(() => {
+    try { return window.localStorage.getItem(rememberStorageKey) !== 'false' } catch { return true }
+  })
   const [demo, setDemo] = useState(false)
   const [role, setRole] = useState<Role>('admin')
   const [page, setPage] = useState<Page>('overview')
@@ -85,21 +162,54 @@ export default function App() {
 
   useEffect(() => {
     if (!supabase) return
-    supabase.auth.getSession().then(async ({ data }) => {
-      setSession(data.session)
-      if (data.session) await loadWorkspace(data.session.user.id)
-      setLoading(false)
-    })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
+    let active = true
+    let authTimer: number | undefined
+    const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
+      if (event === 'INITIAL_SESSION') return
       setSession(next)
-      if (next) void loadWorkspace(next.user.id)
-      else setRole('admin')
+      if (next) {
+        setWorkspaceLoading(true)
+        window.clearTimeout(authTimer)
+        authTimer = window.setTimeout(() => {
+          void loadWorkspace(next.user.id).catch(() => {
+            if (active) setLoginError('Unable to verify this account. Sign in again or contact the owner.')
+            return supabase!.auth.signOut()
+          }).finally(() => { if (active) setWorkspaceLoading(false) })
+        }, 0)
+      } else {
+        setRole('cashier')
+        setWorkspaceAuthorized(false)
+        setBusinessId('')
+        setOpenShiftId('')
+        setLiveName('')
+        setTeam([])
+        setWorkspaceLoading(false)
+      }
     })
-    return () => listener.subscription.unsubscribe()
+    void supabase.auth.getSession().then(async ({ data }) => {
+      if (!active) return
+      setSession(data.session)
+      if (data.session) {
+        setWorkspaceLoading(true)
+        try { await loadWorkspace(data.session.user.id) }
+        finally { if (active) setWorkspaceLoading(false) }
+      }
+    }).catch(() => {
+      if (active) {
+        setSession(null)
+        setLoginError('Unable to restore your session. Please sign in again.')
+      }
+    }).finally(() => { if (active) setLoading(false) })
+    return () => {
+      active = false
+      window.clearTimeout(authTimer)
+      listener.subscription.unsubscribe()
+    }
   }, [])
   async function loadWorkspace(id: string) {
+    setWorkspaceAuthorized(false)
     const { data: profile, error: profileError } = await supabase!.from('profiles').select('role,business_id,full_name').eq('id', id).single()
-    if (profileError || !profile || (profile.role !== 'admin' && profile.role !== 'cashier')) { setLoginError('Profil staf belum disiapkan. Minta admin menautkan akun ini ke bisnis.'); await supabase!.auth.signOut(); return }
+    if (profileError || !profile || (profile.role !== 'admin' && profile.role !== 'cashier')) { setLoginError('This account has no staff access yet. Ask the owner to assign its role.'); await supabase!.auth.signOut(); return }
     setRole(profile.role); setBusinessId(profile.business_id); setLiveName(profile.full_name)
     if (profile.role === 'cashier') setPage('pos')
     const [menu, inventory, saleRows, expenseRows, shifts, audit, settings, teamRows] = await Promise.all([
@@ -121,14 +231,40 @@ export default function App() {
     if (audit.data) setLogs(audit.data.map((a: any) => `${a.action} · ${a.entity} · ${a.profiles?.full_name || 'staff'} · ${new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', hour: '2-digit', minute: '2-digit' }).format(new Date(a.created_at))}`))
     setLoyaltyOn(Boolean(settings.data?.loyalty_enabled))
     if (teamRows.data) setTeam(teamRows.data)
+    setWorkspaceAuthorized(true)
   }
   async function login(e: React.FormEvent) {
-    e.preventDefault(); setLoginError('')
-    if (!supabase) { setLoginError('Tambahkan URL dan anon key Supabase di .env.local untuk mengaktifkan login.'); return }
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) setLoginError(error.message)
+    e.preventDefault()
+    setLoginError('')
+    if (!supabase) { setLoginError('Login is unavailable because Supabase is not configured.'); return }
+    setLoginLoading(true)
+    try {
+      window.localStorage.setItem(rememberStorageKey, String(rememberMe))
+      const { error } = await signInWithIdentifier(supabase, identifier, password)
+      if (error) setLoginError('Username or password is incorrect. Check your details and try again.')
+      else setPassword('')
+    } catch {
+      setLoginError('Unable to sign in right now. Check your connection and try again.')
+    } finally {
+      setLoginLoading(false)
+    }
   }
-  async function exitDemo() { setDemo(false); setRole('admin'); if (supabase && session) await supabase.auth.signOut() }
+  async function exitDemo() {
+    setDemo(false)
+    if (supabase && session) {
+      setLoading(true)
+      const { error } = await supabase.auth.signOut()
+      if (error) { setLoginError('Unable to sign out. Please try again.'); setLoading(false); return }
+    }
+    setSession(null)
+    setRole('cashier')
+    setWorkspaceAuthorized(false)
+    setBusinessId('')
+    setOpenShiftId('')
+    setLiveName('')
+    setTeam([])
+    setLoading(false)
+  }
   function log(message: string) { if (demo) setLogs(prev => [`${message} · ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jayapura' })}`, ...prev].slice(0, 12)) }
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 2600) }
   function addToCart(id: string | number) { setCart(c => ({ ...c, [id]: (c[id] || 0) + 1 })) }
@@ -165,8 +301,22 @@ export default function App() {
     setForm({ title: '', category: 'Ingredients', amount: '' }); setModal(null)
   }
 
-  if (loading) return <div className="center-screen"><div className="spinner" /><span>Memeriksa sesi...</span></div>
-  if (!demo && !session) return <div className="login-page"><div className="login-art"><div className="brand-lockup"><div className="brand-mark"><Coffee size={22} /></div><span>SELERO <i>COFFEE</i></span></div><div className="login-art-copy"><span className="eyebrow light"><Sparkles size={13} /> YOUR COFFEE, IN GOOD HANDS</span><h1>A little more<br /><em>in control.</em></h1><p>Every order, every bean, every shift — all in one calm place.</p><div className="coffee-stamp">S<span>·</span>C</div></div><div className="art-footer"><span>Built for the everyday ritual.</span><span>01 — 26</span></div></div><div className="login-panel"><div className="login-mobile-brand"><div className="brand-mark"><Coffee size={19} /></div><span>SELERO <i>COFFEE</i></span></div><form className="login-form" onSubmit={login}><span className="eyebrow">SELERO COFFEE OS</span><h2>Welcome back<span>.</span></h2><p>Sign in to continue to your workspace.</p><label>Email address<input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@selero.coffee" required /></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter your password" required /></label>{loginError && <div className="login-error">{loginError}</div>}<button className="primary-btn full-btn" type="submit">Sign in <ArrowUpRight size={16} /></button>{!hasSupabase && <div className="setup-hint"><ShieldCheck size={15} /><span>Supabase belum dikonfigurasi. Isi <code>.env.local</code> untuk login.</span></div>}<div className="login-divider"><span>OR PREVIEW</span></div><button type="button" className="demo-btn" onClick={() => { setDemo(true); setRole('admin') }}><LayoutDashboard size={16} /> Explore sample workspace <ArrowUpRight size={15} /></button><small className="login-sample-note">Demo uses sample data only. No real account required.</small><div className="login-bottom">© 2026 SELERO COFFEE <span>·</span> Made with care in Indonesia</div></form></div></div>
+  if (loading || workspaceLoading) return <div className="center-screen"><div className="spinner" /><span>Checking your secure session...</span></div>
+  if (!canAccessWorkspace({ demo, session, role, authorized: workspaceAuthorized })) return <LoginPage
+    identifier={identifier}
+    onIdentifierChange={value => { setIdentifier(value); setLoginError('') }}
+    password={password}
+    onPasswordChange={value => { setPassword(value); setLoginError('') }}
+    showPassword={showPassword}
+    onTogglePassword={() => setShowPassword(value => !value)}
+    rememberMe={rememberMe}
+    onRememberChange={value => { setRememberMe(value); try { window.localStorage.setItem(rememberStorageKey, String(value)) } catch {} }}
+    loginLoading={loginLoading}
+    loginError={loginError}
+    hasSupabase={hasSupabase}
+    onSubmit={login}
+    onExploreSample={() => { setDemo(true); setRole('admin') }}
+  />
 
   const nav: { id: Page; label: string; icon: typeof LayoutDashboard; adminOnly?: boolean; group?: string }[] = [
     { id: 'overview', label: t('overview'), icon: LayoutDashboard, adminOnly: true, group: 'WORKSPACE' },
@@ -182,7 +332,7 @@ export default function App() {
 
   return <div className={`app-shell ${lang === 'ar' && isAdmin ? 'rtl' : ''}`}>
     {mobileMenu && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMobileMenu(false)} />}
-    <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><div className="brand-mark"><Coffee size={19} /></div><span>SELERO <i>COFFEE</i><small>OPERATIONS SYSTEM</small></span><button className="mobile-close icon-button" onClick={() => setMobileMenu(false)}><X size={18} /></button></div><div className="location-switch"><div className="location-pin">S</div><div><b>Selero Coffee</b><small>Jayapura, Indonesia</small></div><ChevronDown size={14} /></div><div className="nav-scroll">{allowedNav.map((item) => <div key={item.id}>{item.group && <div className="nav-group">{item.group}</div>}<button className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setMobileMenu(false) }}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'inventory' && lowStock.length > 0 && <b className="nav-count">{lowStock.length}</b>}{item.id === 'pos' && <span className="nav-shortcut">⌘ 1</span>}</button></div>)}</div><div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><BookOpen size={16} /></div><b>Need a hand?</b><p>Find a quick guide to help you get started.</p><button onClick={() => notify('Panduan akan segera tersedia')}>Browse help center <ArrowUpRight size={13} /></button></div><div className="side-profile"><div className="avatar">{isAdmin ? 'A' : 'K'}</div><div className="profile-copy"><b>{demo ? (isAdmin ? 'Sample Admin' : 'Sample Cashier') : (liveName || session?.user?.email?.split('@')[0])}</b><small>{isAdmin ? t('admin') : t('cashier')}</small></div><button title={demo ? t('logout') : 'Sign out'} onClick={exitDemo} className="icon-button"><LogOut size={16} /></button></div></div></aside>
+    <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><div className="brand-mark"><Coffee size={19} /></div><span>SELERO <i>COFFEE</i><small>OPERATIONS SYSTEM</small></span><button className="mobile-close icon-button" onClick={() => setMobileMenu(false)}><X size={18} /></button></div><div className="location-switch"><div className="location-pin">S</div><div><b>Selero Coffee</b><small>Jayapura, Indonesia</small></div><ChevronDown size={14} /></div><div className="nav-scroll">{allowedNav.map((item) => <div key={item.id}>{item.group && <div className="nav-group">{item.group}</div>}<button className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setMobileMenu(false) }}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'inventory' && lowStock.length > 0 && <b className="nav-count">{lowStock.length}</b>}{item.id === 'pos' && <span className="nav-shortcut">⌘ 1</span>}</button></div>)}</div><div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><BookOpen size={16} /></div><b>Need a hand?</b><p>Find a quick guide to help you get started.</p><button onClick={() => notify('Panduan akan segera tersedia')}>Browse help center <ArrowUpRight size={13} /></button></div><div className="side-profile"><div className="avatar">{isAdmin ? 'A' : 'K'}</div><div className="profile-copy"><b>{demo ? (isAdmin ? 'Sample Admin' : 'Sample Cashier') : (liveName || session?.user?.email?.split('@')[0])}</b><small>{isAdmin ? t('admin') : t('cashier')}</small></div><button title={demo ? t('logout') : 'Log out'} onClick={exitDemo} className="icon-button" aria-label={demo ? t('logout') : 'Log out'}><LogOut size={16} /></button></div></div></aside>
     <main className="main-area"><header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileMenu(true)}><Menu size={20} /></button><div className="breadcrumb"><span>Selero Coffee</span><span className="crumb-slash">/</span><b>{t(page)}</b></div><div className="top-actions">{demo && <span className="demo-badge"><span /> {t('sample')}</span>}{isAdmin && <label className="language-picker"><Globe2 size={15} /><select value={lang} onChange={e => setLang(e.target.value as Lang)} aria-label="Language"><option value="id">ID</option><option value="en">EN</option><option value="ar">ع</option></select></label>}<button className="icon-button notification-btn" onClick={() => notify(lowStock.length ? `${lowStock.length} bahan perlu restok` : 'Tidak ada notifikasi baru')}><Bell size={18} />{lowStock.length > 0 && <i />}</button><div className="top-divider" /><button className="top-avatar" onClick={demo ? () => setRole(isAdmin ? 'cashier' : 'admin') : undefined} title="Switch demo role">{isAdmin ? 'A' : 'K'}</button></div></header>
       <div className="content-area">
     {page === 'overview' && (demo ? <Overview t={t} todaySales={todaySales} todayExpenses={todayExpenses} sales={sales} lowStock={lowStock} products={products} role={role} setPage={setPage} loyaltyOn={loyaltyOn} setLoyaltyOn={setLoyaltyOn} demo /> : <LiveDashboard sales={sales.map(s => ({ ...s, amount: s.total }))} expenses={expenses} stock={stock} setPage={setPage} t={t} />)}
@@ -229,4 +379,3 @@ function Reports({ t, sales, expenses, products }: any) { return <><div classNam
 function Team({ t }: any) { const [show, setShow] = useState(false); return <><div className="page-heading"><div><span className="eyebrow">PEOPLE · ACCESS</span><h1>{t('team')}<span>.</span></h1><p>Manage who can sign in and what they can access.</p></div><button className="primary-btn" onClick={() => setShow(true)}><Plus size={16} />Invite teammate</button></div><div className="sample-notice"><ShieldCheck size={15} /><span>Team entries are placeholders. Invite real staff after Supabase is configured.</span></div><div className="team-summary"><div className="panel team-summary-card"><Users size={18} /><span>TEAM MEMBERS</span><b>2</b><small>1 admin · 1 cashier</small></div><div className="panel team-summary-card"><ShieldCheck size={18} /><span>ACCESS SECURITY</span><b>Protected</b><small>Roles enforced by database policies</small></div></div><div className="panel team-panel"><div className="panel-header"><div><span className="eyebrow">YOUR PEOPLE</span><h2>Team members<span>.</span></h2></div><button className="select-small"><UserRound size={14} /> All roles <ChevronDown size={13} /></button></div><div className="team-row"><div className="avatar team-admin">SA</div><div className="team-person"><b>Sample Admin</b><small>admin@sample.selero · Joined today</small></div><span className="role-pill role-admin">Admin</span><span className="team-last-active"><i />Active now</span><button className="icon-button"><Settings2 size={16} /></button></div><div className="team-row"><div className="avatar team-cashier">SC</div><div className="team-person"><b>Sample Cashier</b><small>cashier@sample.selero · Joined today</small></div><span className="role-pill role-cashier">Cashier</span><span className="team-last-active">Seen 10:42</span><button className="icon-button"><Settings2 size={16} /></button></div></div>{show && <div className="modal-backdrop" onClick={() => setShow(false)}><div className="modal-card" onClick={e => e.stopPropagation()}><div className="modal-top"><div><span className="eyebrow">TEAM ACCESS</span><h2>Invite a teammate</h2></div><button className="icon-button" onClick={() => setShow(false)}><X size={18} /></button></div><p className="invite-copy">Team invitations are available after connecting Supabase and configuring your first admin account. No sample credentials are provided.</p><button className="primary-btn full-btn" onClick={() => setShow(false)}>Got it <Check size={15} /></button></div></div>}</> }
 
 function ActivityPage({ t, logs }: any) { return <><div className="page-heading"><div><span className="eyebrow">SECURITY · AUDIT TRAIL</span><h1>{t('activity')}<span>.</span></h1><p>A clear record of actions across your workspace.</p></div><button className="date-button"><CalendarDays size={15} />Today<ChevronDown size={14} /></button></div><div className="sample-notice"><ShieldCheck size={15} /><span>Demo events are session-only. Supabase audit history is permanently recorded in the database.</span></div><div className="panel activity-panel"><div className="panel-header"><div><span className="eyebrow">DECEMBER 2, 2026</span><h2>{t('recentLogs')}<span>.</span></h2></div><span className="activity-count">{logs.length} EVENTS</span></div>{logs.length ? logs.map((line: string, i: number) => <div className="activity-row" key={`${line}-${i}`}><div className={`activity-icon activity-${i % 4}`}>{i % 3 === 0 ? <ShoppingBag size={15} /> : i % 3 === 1 ? <Boxes size={15} /> : <Clock3 size={15} />}</div><div className="activity-copy"><b>{line.split(' · ')[0]}</b><small>Sample Admin · SELERO COFFEE</small></div><span className="activity-time">{line.split(' · ').at(-1)}</span></div>) : <p className="empty-logs">{t('noLogs')}</p>}</div></> }
-
