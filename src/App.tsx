@@ -242,6 +242,9 @@ export default function App() {
   async function loadWorkspace(id: string) {
     setWorkspaceAuthorized(false)
     setProducts([])
+    setSales([])
+    setExpenses([])
+    setStock([])
     setCart({})
     const { data: profile, error: profileError } = await supabase!.from('profiles').select('role,business_id,full_name').eq('id', id).single()
     if (profileError || !profile || (profile.role !== 'admin' && profile.role !== 'cashier')) { setLoginError('This account has no staff access yet. Ask the owner to assign its role.'); await supabase!.auth.signOut(); return }
@@ -279,7 +282,12 @@ export default function App() {
       notify('Tidak ada menu aktif di database. Hubungi admin.')
     }
     if (inventory.data) setStock(inventory.data.map((s: any) => ({ id: s.id, name: s.name, amount: Number(s.stock), unit: s.unit, low: Number(s.low_stock), cost: Number(s.unit_cost_idr) })))
-    if (saleRows.data) setSales(saleRows.data.map((s: any) => ({ id: s.id.slice(0, 8).toUpperCase(), total: Number(s.total_idr), payment: s.payment_method, date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', hour: '2-digit', minute: '2-digit' }).format(new Date(s.created_at)), items: (s.sale_items || []).map((i: any) => `${i.product_name} · ${i.quantity}`).join(', ') })))
+    if (saleRows.error) {
+      const detail = [saleRows.error.code, saleRows.error.message, saleRows.error.details].filter(Boolean).join(' · ')
+      notify(`Penjualan gagal dimuat: ${detail || 'kesalahan database'}. Periksa akses tabel sales dan sale_items.`, 10000)
+    } else {
+      setSales((saleRows.data || []).map((s: any) => ({ id: s.id.slice(0, 8).toUpperCase(), total: Number(s.total_idr), payment: s.payment_method, date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', hour: '2-digit', minute: '2-digit' }).format(new Date(s.created_at)), items: (s.sale_items || []).map((i: any) => `${i.product_name} · ${i.quantity}`).join(', ') })))
+    }
     if (expenseRows.data) setExpenses(expenseRows.data.map((e: any) => ({ id: e.id, title: e.title, category: e.category, amount: Number(e.amount_idr), date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', dateStyle: 'medium' }).format(new Date(e.occurred_at)) })))
     const ownOpen = (shifts.data || []).find((s: any) => s.user_id === id)
     setOpenShiftId(ownOpen?.id || ''); setShiftOpen(Boolean(ownOpen))
