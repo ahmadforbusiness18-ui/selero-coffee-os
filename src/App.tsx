@@ -257,9 +257,10 @@ export default function App() {
       supabase!.from('business_settings').select('loyalty_enabled').eq('business_id', profile.business_id).maybeSingle(),
       profile.role === 'admin' ? supabase!.from('profiles').select('id,full_name,role,active,created_at').eq('business_id', profile.business_id).order('created_at') : Promise.resolve({ data: [], error: null } as any),
     ])
-    if (menu.error || recipeRows.error) {
+    if (menu.error) {
       setProducts([])
-      notify('Menu gagal dimuat dari database. Segarkan halaman atau hubungi admin.')
+      const detail = [menu.error.code, menu.error.message, menu.error.details].filter(Boolean).join(' · ')
+      notify(`Menu gagal dimuat: ${detail || 'kesalahan database'}. Minta admin memeriksa akses tabel products.`, 10000)
     } else if (menu.data?.length) {
       const recipeMap = new Map<string, Record<string, number>>()
       for (const row of recipeRows.data || []) {
@@ -268,6 +269,10 @@ export default function App() {
         recipeMap.set(row.product_id, recipe)
       }
       setProducts(menu.data.map((p: any) => ({ id: p.id, name: p.name, category: p.category, price: Number(p.price_idr), icon: p.icon, color: p.color, recipe: recipeMap.get(p.id) || {} })))
+      if (recipeRows.error) {
+        const detail = [recipeRows.error.code, recipeRows.error.message].filter(Boolean).join(' · ')
+        notify(`Menu tampil, tetapi resep tidak terbaca; penjualan belum bisa disimpan. Admin: periksa akses tabel recipes. ${detail}`, 10000)
+      }
     } else {
       setProducts([])
       notify('Tidak ada menu aktif di database. Hubungi admin.')
@@ -315,7 +320,7 @@ export default function App() {
     setLoading(false)
   }
   function log(message: string) { if (demo) setLogs(prev => [`${message} · ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jayapura' })}`, ...prev].slice(0, 12)) }
-  function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 2600) }
+  function notify(msg: string, duration = 2600) { setToast(msg); window.setTimeout(() => setToast(''), duration) }
   function addToCart(id: string | number) { setCart(c => ({ ...c, [id]: (c[id] || 0) + 1 })) }
   function changeQty(id: string | number, delta: number) { setCart(c => { const next = { ...c, [id]: (c[id] || 0) + delta }; if (next[id] <= 0) delete next[id]; return next }) }
   const cartItems = products.filter(p => cart[p.id])
