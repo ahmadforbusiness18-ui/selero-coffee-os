@@ -13,7 +13,11 @@ type Sale = { id: string; total: number; payment: string; date: string; items: s
 type Expense = { id: string; title: string; category: string; amount: number; date: string }
 const money = (n: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n)
 const dateStamp = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jayapura' }).format(new Date())
-const nextDateStamp = () => { const day = new Date(`${dateStamp()}T00:00:00+09:00`); day.setUTCDate(day.getUTCDate() + 1); return day.toISOString().slice(0, 10) }
+const nextDateStamp = () => {
+  const [year, month, day] = dateStamp().split('-').map(Number)
+  const next = new Date(Date.UTC(year, month - 1, day + 1))
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`
+}
 const sampleProducts: Product[] = [
   { id: 1, name: 'caramel', category: 'Coffee', price: 25000, color: 'caramel', icon: '☕', recipe: {} },
   { id: 2, name: 'aren', category: 'Coffee', price: 25000, color: 'latte', icon: '☕', recipe: {} },
