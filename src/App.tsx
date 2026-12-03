@@ -240,12 +240,15 @@ export default function App() {
   }, [])
   async function loadWorkspace(id: string) {
     setWorkspaceAuthorized(false)
+    setProducts([])
+    setCart({})
     const { data: profile, error: profileError } = await supabase!.from('profiles').select('role,business_id,full_name').eq('id', id).single()
     if (profileError || !profile || (profile.role !== 'admin' && profile.role !== 'cashier')) { setLoginError('This account has no staff access yet. Ask the owner to assign its role.'); await supabase!.auth.signOut(); return }
     setRole(profile.role); setBusinessId(profile.business_id); setLiveName(profile.full_name)
     if (profile.role === 'cashier') setPage('pos')
-    const [menu, inventory, saleRows, expenseRows, shifts, audit, settings, teamRows] = await Promise.all([
-      supabase!.from('products').select('id,name,category,price_idr,icon,color,recipes(ingredient_id,quantity)').eq('active', true).order('sort_order'),
+    const [menu, recipeRows, inventory, saleRows, expenseRows, shifts, audit, settings, teamRows] = await Promise.all([
+      supabase!.from('products').select('id,name,category,price_idr,icon,color').eq('active', true).order('sort_order'),
+      supabase!.from('recipes').select('product_id,ingredient_id,quantity').eq('business_id', profile.business_id),
       supabase!.from('ingredients').select('id,name,stock,unit,low_stock,unit_cost_idr').eq('active', true).order('name'),
       supabase!.from('sales').select('id,total_idr,payment_method,created_at,sale_items(product_name,quantity)').gte('created_at', `${dateStamp()}T00:00:00+09:00`).lt('created_at', `${nextDateStamp()}T00:00:00+09:00`).order('created_at', { ascending: false }).limit(100),
       profile.role === 'admin' ? supabase!.from('expenses').select('id,title,category,amount_idr,occurred_at').gte('occurred_at', `${dateStamp()}T00:00:00+09:00`).lt('occurred_at', `${nextDateStamp()}T00:00:00+09:00`).order('occurred_at', { ascending: false }).limit(100) : Promise.resolve({ data: [], error: null } as any),
@@ -254,7 +257,21 @@ export default function App() {
       supabase!.from('business_settings').select('loyalty_enabled').eq('business_id', profile.business_id).maybeSingle(),
       profile.role === 'admin' ? supabase!.from('profiles').select('id,full_name,role,active,created_at').eq('business_id', profile.business_id).order('created_at') : Promise.resolve({ data: [], error: null } as any),
     ])
-    if (menu.data) setProducts(menu.data.map((p: any) => ({ id: p.id, name: p.name, category: p.category, price: Number(p.price_idr), icon: p.icon, color: p.color, recipe: Object.fromEntries((p.recipes || []).map((r: any) => [r.ingredient_id, Number(r.quantity)])) })))
+    if (menu.error || recipeRows.error) {
+      setProducts([])
+      notify('Menu gagal dimuat dari database. Segarkan halaman atau hubungi admin.')
+    } else if (menu.data?.length) {
+      const recipeMap = new Map<string, Record<string, number>>()
+      for (const row of recipeRows.data || []) {
+        const recipe = recipeMap.get(row.product_id) || {}
+        recipe[row.ingredient_id] = Number(row.quantity)
+        recipeMap.set(row.product_id, recipe)
+      }
+      setProducts(menu.data.map((p: any) => ({ id: p.id, name: p.name, category: p.category, price: Number(p.price_idr), icon: p.icon, color: p.color, recipe: recipeMap.get(p.id) || {} })))
+    } else {
+      setProducts([])
+      notify('Tidak ada menu aktif di database. Hubungi admin.')
+    }
     if (inventory.data) setStock(inventory.data.map((s: any) => ({ id: s.id, name: s.name, amount: Number(s.stock), unit: s.unit, low: Number(s.low_stock), cost: Number(s.unit_cost_idr) })))
     if (saleRows.data) setSales(saleRows.data.map((s: any) => ({ id: s.id.slice(0, 8).toUpperCase(), total: Number(s.total_idr), payment: s.payment_method, date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', hour: '2-digit', minute: '2-digit' }).format(new Date(s.created_at)), items: (s.sale_items || []).map((i: any) => `${i.product_name} · ${i.quantity}`).join(', ') })))
     if (expenseRows.data) setExpenses(expenseRows.data.map((e: any) => ({ id: e.id, title: e.title, category: e.category, amount: Number(e.amount_idr), date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', dateStyle: 'medium' }).format(new Date(e.occurred_at)) })))
@@ -310,6 +327,15 @@ export default function App() {
   async function completeSale() {
     if (!cartItems.length) return
     if (!demo && supabase) {
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      if (cartItems.some(product => typeof product.id !== 'string' || !uuidPattern.test(product.id))) {
+        notify('Menu belum dimuat dari database. Segarkan halaman sebelum melanjutkan.')
+        return
+      }
+      if (cartItems.some(product => Object.keys(product.recipe).length === 0)) {
+        notify('Resep bahan belum diatur untuk menu ini. Pesanan belum disimpan.')
+        return
+      }
       const { data, error } = await supabase.rpc('checkout_sale', { items: cartItems.map(p => ({ product_id: p.id, quantity: cart[p.id] })), payment: payMethod })
       if (error) { notify(error.message.includes('Start a shift') ? 'Mulai shift terlebih dahulu' : error.message); return }
       if (data) setSales(prev => [{ id: String(data.id).slice(0, 8).toUpperCase(), total: Number(data.total_idr), payment: payMethod, date: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jayapura' }), items: cartItems.map(p => `${p.name} · ${cart[p.id]}`).join(', ') }, ...prev])
