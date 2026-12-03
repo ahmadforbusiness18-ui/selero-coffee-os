@@ -5,6 +5,7 @@ declare
   item record;
   rls_enabled boolean;
   policy_exists boolean;
+  admin_policy_exists boolean;
 begin
   for item in
     select * from (values
@@ -28,8 +29,24 @@ begin
         and 'authenticated' = any(p.roles)
     ) into policy_exists;
 
+    select exists (
+      select 1
+      from pg_policies p
+      where p.schemaname = 'public'
+        and p.tablename = item.table_name
+        and p.cmd = 'ALL'
+        and 'authenticated' = any(p.roles)
+        and coalesce(p.qual, '') like '%is_admin%'
+    ) into admin_policy_exists;
+
     if coalesce(rls_enabled, false) and policy_exists then
-      execute format('grant select on table public.%I to authenticated', item.table_name);
+      if item.table_name = 'products' then
+        execute 'grant select on table public.products to authenticated';
+      elsif admin_policy_exists then
+        execute format('grant select, insert, update, delete on table public.%I to authenticated', item.table_name);
+      else
+        raise exception 'Expected admin-only RLS policy is missing on public.%; no write grant applied', item.table_name;
+      end if;
     else
       raise exception 'Expected RLS protection is missing on public.%; no read grant applied', item.table_name;
     end if;
