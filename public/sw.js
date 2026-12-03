@@ -1,4 +1,4 @@
-const CACHE = 'selero-coffee-os-v7'
+const CACHE = 'selero-coffee-os-v8'
 const APP_ROOT = new URL('./', self.registration.scope).href
 const MANIFEST_URL = new URL('manifest.webmanifest', APP_ROOT).href
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([APP_ROOT, MANIFEST_URL]))))
