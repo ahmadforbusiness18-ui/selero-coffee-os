@@ -1,1 +1,2 @@
-{"name":"SELERO COFFEE OS","short_name":"SELERO","description":"Café operations for SELERO COFFEE","start_url":"./","scope":"./","display":"standalone","background_color":"#f6f4ef","theme_color":"#f6f4ef","icons":[{"src":"coffee-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
+{"name":"SELERO COFFEE OS","short_name":"SELERO","description":"Café operations for SELERO COFFEE","start_url":"./","scope":"./","display":"standalone","background_color":"#f6f4ef","theme_color":"#285783","icons":[{"src":"coffee-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
+
