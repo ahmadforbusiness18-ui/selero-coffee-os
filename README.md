@@ -30,3 +30,20 @@ The app has no registration screen. For full project-level enforcement, turn off
 The Vite build uses relative asset paths, so it works at the domain root and under a GitHub Pages repository path. The manifest and service worker also resolve relative to the installed app scope. No server-side route fallback is required because navigation is handled within the app.
 
 Production preview: https://selero-coffee-os.ahmad-aloul-2005.chatgpt.site
+
+## Sales history, real-time updates, and notifications
+
+The admin dashboard listens to Supabase Realtime for new or changed sales. Sales History supports today, yesterday, 3/7/30 days, this month, all dates, and a custom range; it also includes payment/status filters, search, sorting, pagination, details, CSV export, browser print, cashier correction requests, and audited admin cancel/restore. Cancel/restore adjusts recipe inventory in the same database transaction. Cashiers can only see their own sales and request corrections; RLS and database RPCs enforce these permissions.
+
+Apply `supabase/migrations/202612040001_sales_notifications_history.sql` once in Supabase SQL Editor (or using the Supabase CLI linked to the existing project) before using Sales History and the notification inbox. The migration is additive and preserves existing records. The old dashboard and checkout remain available before migration; history and notifications show a setup error until then.
+
+The in-app inbox records sales, staff-entered expenses, shift closures, low-stock threshold crossings, and correction requests. It is saved in PostgreSQL and updates live while the admin is online. Background device push uses `supabase/functions/dispatch-push`; it requires owner setup:
+
+1. Generate a VAPID key pair locally, for example `npx web-push generate-vapid-keys`. Never commit the private key.
+2. Set only the public key as `VITE_VAPID_PUBLIC_KEY` in the GitHub Pages build environment and local `.env.local`, then rebuild/redeploy.
+3. Set Edge Function secrets in the existing Supabase project: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (a real mailto or HTTPS contact), and `APP_URL` (the full HTTPS PWA URL). Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions; never put the service-role key in frontend files.
+4. Deploy with Supabase CLI: `supabase functions deploy dispatch-push`.
+5. Open **Notifikasi** on the admin device, choose **Aktifkan di perangkat ini**, and allow notifications. On iPhone/iPad, install the site to the Home Screen first.
+
+The project does not generate or commit push credentials. Until VAPID is configured, saved in-app notifications work after applying the migration, while background push remains inactive. No Telegram bot credentials are needed or included.
+

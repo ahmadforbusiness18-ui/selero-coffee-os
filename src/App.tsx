@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, Boxes, CalendarDays, Check, ChevronDown, CircleDollarSign, Clock3, Coffee, CreditCard, Eye, EyeOff, FileBarChart, LayoutDashboard, LoaderCircle, LogOut, Menu, Minus, Plus, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, UserRound, Users, Wallet, X } from 'lucide-react'
+import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, Boxes, CalendarDays, Check, ChevronDown, CircleDollarSign, Clock3, Coffee, CreditCard, Eye, EyeOff, FileBarChart, LayoutDashboard, LoaderCircle, LogOut, Menu, Minus, Plus, ReceiptText, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, UserRound, Users, Wallet, X } from 'lucide-react'
 import { LiveDashboard, LiveExpenses, LiveInventory, LiveReports, LiveTeam } from './LiveModules'
+import { SalesHistory } from './SalesHistory'
+import { NotificationsInbox } from './NotificationsInbox'
 import { canAccessWorkspace, createAuthStorage, signInWithIdentifier } from './auth-utils.js'
 
 type Role = 'admin' | 'cashier'
-type Page = 'overview' | 'pos' | 'inventory' | 'expenses' | 'shifts' | 'reports' | 'team' | 'activity'
+type Page = 'overview' | 'pos' | 'inventory' | 'expenses' | 'shifts' | 'reports' | 'team' | 'activity' | 'history' | 'notifications'
 type Product = { id: string | number; name: string; category: string; price: number; color: string; icon: string; recipe: Record<string, number> }
 type Stock = { id: string; name: string; amount: number; unit: string; low: number; cost: number }
 type Sale = { id: string; total: number; payment: string; date: string; items: string }
@@ -17,6 +19,13 @@ const nextDateStamp = () => {
   const [year, month, day] = dateStamp().split('-').map(Number)
   const next = new Date(Date.UTC(year, month - 1, day + 1))
   return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`
+}
+async function readTodaySales(client: SupabaseClient, businessId: string) {
+  const from = `${dateStamp()}T00:00:00+09:00`
+  const until = `${nextDateStamp()}T00:00:00+09:00`
+  const current = await client.from('sales').select('id,total_idr,payment_method,created_at,sale_items(product_name,quantity)').eq('business_id', businessId).eq('status', 'completed').gte('created_at', from).lt('created_at', until).order('created_at', { ascending: false }).limit(1000)
+  if (current.error?.code === '42703' || current.error?.code === 'PGRST204') return client.from('sales').select('id,total_idr,payment_method,created_at,sale_items(product_name,quantity)').eq('business_id', businessId).gte('created_at', from).lt('created_at', until).order('created_at', { ascending: false }).limit(1000)
+  return current
 }
 const sampleProducts: Product[] = [
   { id: 1, name: 'caramel', category: 'Coffee', price: 25000, color: 'caramel', icon: '☕', recipe: {} },
@@ -158,6 +167,7 @@ function LoginPage(props: LoginPageProps) {
 }
 
 export default function App() {
+  const checkoutAttempt = useRef<{ signature: string; key: string } | null>(null)
   const [session, setSession] = useState<any>(null)
   const [businessId, setBusinessId] = useState('')
   const [openShiftId, setOpenShiftId] = useState('')
@@ -267,7 +277,7 @@ export default function App() {
       supabase!.from('products').select('id,name,category,price_idr,icon,color').eq('active', true).order('sort_order'),
       supabase!.from('recipes').select('product_id,ingredient_id,quantity').eq('business_id', profile.business_id),
       supabase!.from('ingredients').select('id,name,stock,unit,low_stock,unit_cost_idr').eq('active', true).order('name'),
-      supabase!.from('sales').select('id,total_idr,payment_method,created_at,sale_items(product_name,quantity)').gte('created_at', `${dateStamp()}T00:00:00+09:00`).lt('created_at', `${nextDateStamp()}T00:00:00+09:00`).order('created_at', { ascending: false }).limit(1000),
+      readTodaySales(supabase!, profile.business_id),
       supabase!.from('expenses').select('id,title,category,amount_idr,occurred_at').gte('occurred_at', `${dateStamp()}T00:00:00+09:00`).lt('occurred_at', `${nextDateStamp()}T00:00:00+09:00`).order('occurred_at', { ascending: false }).limit(100),
       supabase!.from('shifts').select('id,user_id,opened_at,closed_at,opening_cash_idr,profiles(full_name,role)').is('closed_at', null).order('opened_at', { ascending: false }),
       profile.role === 'admin' ? supabase!.from('audit_logs').select('id,action,entity,entity_id,created_at,profiles(full_name)').order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null } as any),
@@ -310,25 +320,41 @@ export default function App() {
     setWorkspaceAuthorized(true)
   }
   useEffect(() => {
+    if (!supabase || demo || !session?.user?.id || !businessId) return
+    let active = true
+    const refreshSales = async () => {
+      const { data, error } = await readTodaySales(supabase, businessId)
+      if (!active || error || !data) return
+      setSales(data.map((sale: any) => ({ id: sale.id.slice(0, 8).toUpperCase(), total: Number(sale.total_idr), payment: sale.payment_method, date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', hour: '2-digit', minute: '2-digit' }).format(new Date(sale.created_at)), items: (sale.sale_items || []).map((item: any) => `${item.product_name} · ${item.quantity}`).join(', ') })))
+    }
+    const channel = supabase.channel(`live-sales-${businessId}-${session.user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sales', filter: `business_id=eq.${businessId}` }, () => {
+        void refreshSales()
+      })
+      .subscribe()
+    return () => { active = false; void supabase.removeChannel(channel) }
+  }, [session?.user?.id, role, demo, businessId])
+  useEffect(() => {
     if (!supabase || demo || role !== 'admin' || !session?.user?.id || !businessId) return
     let active = true
-    let seen = new Set(sales.map(sale => sale.id))
-    const pollOrders = async () => {
-      const { data, error } = await supabase.from('sales').select('id,total_idr,payment_method,created_at,sale_items(product_name,quantity)').eq('business_id', businessId).gte('created_at', `${dateStamp()}T00:00:00+09:00`).lt('created_at', `${nextDateStamp()}T00:00:00+09:00`).order('created_at', { ascending: false }).limit(1000)
-      if (!active || error || !data) return
-      const rows = data.map((sale: any) => ({ id: sale.id.slice(0, 8).toUpperCase(), total: Number(sale.total_idr), payment: sale.payment_method, date: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jayapura', hour: '2-digit', minute: '2-digit' }).format(new Date(sale.created_at)), items: (sale.sale_items || []).map((item: any) => `${item.product_name} · ${item.quantity}`).join(', ') }))
-      const added = rows.filter(sale => !seen.has(sale.id))
-      seen = new Set(rows.map(sale => sale.id))
-      setSales(rows)
-      if (added.length) {
-        setNewOrderCount(count => count + added.length)
-        const latest = added[0]
-        notify(`Pesanan baru: ${latest.items} · ${money(latest.total)}`, 7000)
-      }
+    const refreshUnread = async () => {
+      const { count } = await supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('business_id', businessId).eq('recipient_id', session.user.id).is('read_at', null)
+      if (active) setNewOrderCount(count || 0)
     }
-    const timer = window.setInterval(() => { void pollOrders() }, 12000)
-    return () => { active = false; window.clearInterval(timer) }
+    void refreshUnread()
+    const channel = supabase.channel(`notification-badge-${businessId}-${session.user.id}`).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${session.user.id}` }, payload => {
+      setNewOrderCount(count => count + 1)
+      const notice = payload.new as any
+      notify(`${notice.title}: ${notice.body}`, 6000)
+    }).subscribe()
+    return () => { active = false; void supabase.removeChannel(channel) }
   }, [session?.user?.id, role, demo, businessId])
+  useEffect(() => {
+    const openHistory = () => setPage('history')
+    window.addEventListener('selero:open-history', openHistory)
+    if (new URLSearchParams(window.location.search).get('view') === 'notifications') setPage('notifications')
+    return () => window.removeEventListener('selero:open-history', openHistory)
+  }, [])
   async function login(e: React.FormEvent) {
     e.preventDefault()
     setLoginError('')
@@ -379,8 +405,13 @@ export default function App() {
         notify('Menu belum dimuat dari database. Segarkan halaman sebelum melanjutkan.')
         return
       }
-      const { data, error } = await supabase.rpc('checkout_sale', { items: cartItems.map(p => ({ product_id: p.id, quantity: cart[p.id] })), payment: payMethod })
+      const signature = JSON.stringify({ items: cartItems.map(p => ({ product_id: p.id, quantity: cart[p.id] })), payment: payMethod })
+      if (!checkoutAttempt.current || checkoutAttempt.current.signature !== signature) checkoutAttempt.current = { signature, key: crypto.randomUUID() }
+      let { data, error } = await supabase.rpc('checkout_sale', { items: cartItems.map(p => ({ product_id: p.id, quantity: cart[p.id] })), payment: payMethod, request_key: checkoutAttempt.current.key })
+      if (error?.code === 'PGRST202') ({ data, error } = await supabase.rpc('checkout_sale', { items: cartItems.map(p => ({ product_id: p.id, quantity: cart[p.id] })), payment: payMethod }))
       if (error) { notify(error.message.includes('Start a shift') ? 'Mulai shift terlebih dahulu' : error.message); return }
+      checkoutAttempt.current = null
+      if (data?.id) void supabase.functions.invoke('dispatch-push', { body: { event: 'sale', id: data.id } })
       if (data) setSales(prev => [{ id: String(data.id).slice(0, 8).toUpperCase(), total: Number(data.total_idr), payment: payMethod, date: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jayapura' }), items: cartItems.map(p => `${p.name} · ${cart[p.id]}`).join(', ') }, ...prev])
       setCart({}); await loadWorkspace(session.user.id); notify(data.inventory_tracked === false ? 'Pesanan tersimpan. Stok tidak dikurangi karena resep belum diatur.' : 'Pesanan berhasil disimpan'); return
     }
@@ -405,7 +436,7 @@ export default function App() {
       setForm({ title: '', category: 'Ingredients', amount: '', unit: 'pcs', low: '0', cost: '0' }); setModal(null); return
     }
     if (!Number.isFinite(value) || !value || value < 0) return
-    if (!demo && supabase && modal === 'expense') { const { error } = await supabase.from('expenses').insert({ business_id: businessId, created_by: session.user.id, title: form.title, category: form.category, amount_idr: value }); if (error) { notify(error.message); return } await loadWorkspace(session.user.id); notify('Pengeluaran tersimpan'); setForm({ title: '', category: 'Ingredients', amount: '', unit: 'pcs', low: '0', cost: '0' }); setModal(null); return }
+    if (!demo && supabase && modal === 'expense') { const { data, error } = await supabase.from('expenses').insert({ business_id: businessId, created_by: session.user.id, title: form.title, category: form.category, amount_idr: value }).select('id').single(); if (error) { notify(error.message); return } if (data?.id) void supabase.functions.invoke('dispatch-push', { body: { event: 'expense', id: data.id } }); await loadWorkspace(session.user.id); notify('Pengeluaran tersimpan'); setForm({ title: '', category: 'Ingredients', amount: '', unit: 'pcs', low: '0', cost: '0' }); setModal(null); return }
     if (!demo && supabase && modal === 'stock') { const { error } = await supabase.rpc('restock_ingredient', { ingredient: form.category, quantity: value }); if (error) { notify(error.message); return } await loadWorkspace(session.user.id); notify('Stok diperbarui'); setForm({ title: '', category: 'Ingredients', amount: '', unit: 'pcs', low: '0', cost: '0' }); setModal(null); return }
     if (modal === 'expense') { setExpenses(prev => [{ id: `EX-0${32 + prev.length - sampleExpenses.length}`, title: form.title || 'Pengeluaran baru', category: form.category, amount: value, date: `Today · ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jayapura' })}` }, ...prev]); log(`Expense added · ${form.title} · ${money(value)}`); notify('Pengeluaran tersimpan · Data contoh') }
     if (modal === 'stock') { setStock(prev => prev.map(s => s.id === form.category ? { ...s, amount: s.amount + value } : s)); log(`Stock restocked · ${form.category}`); notify('Stok diperbarui · Data contoh') }
@@ -445,13 +476,15 @@ export default function App() {
     { id: 'reports', label: t('reports'), icon: FileBarChart, adminOnly: true },
     { id: 'team', label: t('team'), icon: Users, adminOnly: true },
     { id: 'activity', label: t('activity'), icon: Activity, adminOnly: true },
+    { id: 'history', label: 'Riwayat penjualan', icon: ReceiptText, group: 'DATA' },
+    { id: 'notifications', label: 'Notifikasi', icon: Bell, adminOnly: true, group: 'DATA' },
   ]
   const allowedNav = nav.filter(n => !n.adminOnly || isAdmin)
 
   return <div className="app-shell">
     {mobileMenu && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMobileMenu(false)} />}
     <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><div className="brand-mark"><Coffee size={19} /></div><div className="sidebar-brand-copy"><span className="sidebar-wordmark">SELERO COFFEE</span><span className="sidebar-subtitle">OPERATIONS SYSTEM</span></div><button className="mobile-close icon-button" onClick={() => setMobileMenu(false)} aria-label="Tutup menu"><X size={18} /></button></div><div className="location-switch"><div className="location-pin">S</div><div><b>Selero Coffee</b><small>Ternate, Indonesia</small></div><ChevronDown size={14} /></div><div className="nav-scroll">{allowedNav.map((item) => <div key={item.id}>{item.group && <div className="nav-group">{item.group}</div>}<button className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setMobileMenu(false) }}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'inventory' && lowStock.length > 0 && <b className="nav-count">{lowStock.length}</b>}{item.id === 'pos' && <span className="nav-shortcut">⌘ 1</span>}</button></div>)}</div><div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><BookOpen size={16} /></div><b>Perlu bantuan?</b><p>Temukan panduan singkat untuk memulai.</p><button onClick={() => notify('Panduan akan segera tersedia')}>Buka pusat bantuan <ArrowUpRight size={13} /></button></div><div className="side-profile"><div className="avatar">{isAdmin ? 'A' : 'K'}</div><div className="profile-copy"><b>{demo ? (isAdmin ? 'Admin Contoh' : 'Kasir Contoh') : (liveName || session?.user?.email?.split('@')[0])}</b><small>{isAdmin ? t('admin') : t('cashier')}</small></div><button title={demo ? t('logout') : 'Keluar'} onClick={exitDemo} className="icon-button" aria-label={demo ? t('logout') : 'Keluar'}><LogOut size={16} /></button></div></div></aside>
-    <main className="main-area"><header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileMenu(true)} aria-label="Buka menu"><Menu size={20} /></button><div className="breadcrumb"><span>Selero Coffee</span><span className="crumb-slash">/</span><b>{t(page)}</b></div><div className="top-actions">{demo && <span className="demo-badge"><span /> {t('sample')}</span>}<button className="icon-button notification-btn" aria-label="Notifikasi" onClick={() => { if (newOrderCount) { setNewOrderCount(0); notify(`${newOrderCount} pesanan baru diterima`, 6000) } else notify(lowStock.length ? `${lowStock.length} bahan perlu restok` : 'Tidak ada notifikasi baru') }}><Bell size={18} />{(lowStock.length > 0 || newOrderCount > 0) && <i />}</button><div className="top-divider" /><button className="top-avatar" onClick={demo ? () => setRole(isAdmin ? 'cashier' : 'admin') : undefined} title="Ganti peran demo">{isAdmin ? 'A' : 'K'}</button></div></header>
+    <main className="main-area"><header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileMenu(true)} aria-label="Buka menu"><Menu size={20} /></button><div className="breadcrumb"><span>Selero Coffee</span><span className="crumb-slash">/</span><b>{page === 'history' ? 'Riwayat penjualan' : page === 'notifications' ? 'Notifikasi' : t(page)}</b></div><div className="top-actions">{demo && <span className="demo-badge"><span /> {t('sample')}</span>}<button className="icon-button notification-btn" aria-label="Notifikasi" onClick={() => { if (isAdmin && !demo) setPage('notifications'); else if (newOrderCount) { setNewOrderCount(0); notify(`${newOrderCount} pesanan baru diterima`, 6000) } else notify(lowStock.length ? `${lowStock.length} bahan perlu restok` : 'Tidak ada notifikasi baru') }}><Bell size={18} />{(lowStock.length > 0 || newOrderCount > 0) && <i />}</button><div className="top-divider" /><button className="top-avatar" onClick={demo ? () => setRole(isAdmin ? 'cashier' : 'admin') : undefined} title="Ganti peran demo">{isAdmin ? 'A' : 'K'}</button></div></header>
       <div className="content-area">
     {page === 'overview' && (demo ? <Overview t={t} todaySales={todaySales} todayExpenses={todayExpenses} sales={sales} lowStock={lowStock} products={products} role={role} setPage={setPage} loyaltyOn={loyaltyOn} setLoyaltyOn={setLoyaltyOn} demo /> : <LiveDashboard sales={sales.map(s => ({ ...s, amount: s.total }))} expenses={expenses} stock={stock} setPage={setPage} t={t} />)}
         {page === 'pos' && <section className="pos-layout"><div className="pos-menu"><div className="page-heading pos-heading"><div><span className="eyebrow">SELERO COFFEE · KASIR</span><h1>{t('newSale')}<span>.</span></h1><p>Pilih menu untuk menambahkannya ke pesanan.</p></div><div className="shift-pill"><span className={shiftOpen ? 'live-dot' : 'closed-dot'} />{shiftOpen ? (demo ? 'Shift dimulai · 08:00' : 'Shift berjalan') : 'Shift belum dimulai'}</div></div><div className="menu-toolbar"><a className="panel-link" href={import.meta.env.BASE_URL + 'menu/selero-coffee-menu.jpg'} target="_blank" rel="noreferrer">Foto menu <ArrowUpRight size={13} /></a><div className="search-box"><Search size={16} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari menu..." /><kbd>⌘ K</kbd></div><div className="category-tabs">{['All', 'Coffee', 'Non-coffee', 'Fresh', 'Snack'].map((c, i) => <button key={c} className={category === c ? 'selected' : ''} onClick={() => setCategory(c)}>{['Semua', 'Kopi', 'Non-kopi', 'Minuman segar', 'Camilan'][i]}</button>)}</div></div><div className="product-grid">{filteredProducts.map(p => { const name = p.name.toLowerCase(); const photo = name.includes('coklat') || name.includes('chocho') ? 'chocolate' : name.includes('caramel') ? 'caramel' : p.category === 'Coffee' ? 'coffee' : null; const photoPosition = photo === 'coffee' ? '0%' : photo === 'caramel' ? '50%' : '100%'; const productColor = p.color === 'toast' ? 'toast-product' : p.color; return <button className="product-card" key={p.id} onClick={() => addToCart(p.id)}><div className={`product-art ${productColor}${photo ? ` photo-${photo}` : ''}`} style={photo ? { backgroundImage: `url("${import.meta.env.BASE_URL}menu/drink-photo-triptych.jpg")`, backgroundPosition: `center ${photoPosition}` } : undefined} aria-label={photo ? `${p.name} drink photo` : undefined}><span>{p.icon}</span><i>SELERO</i></div><div className="product-info"><div><b>{p.name}</b><small>{({Coffee:'Kopi','Non-coffee':'Non-kopi',Fresh:'Minuman segar',Snack:'Camilan'} as Record<string,string>)[p.category] || p.category}</small></div><strong>{money(p.price)}</strong></div><span className="add-product"><Plus size={15} /></span></button>})}</div></div><aside className="cart-panel"><div className="cart-title"><div><span className="eyebrow">PESANAN #{String(sales.length + 143).padStart(4, '0')}</span><h2>{t('cart')}<span>.</span></h2></div><button className="icon-button" onClick={() => setCart({})} title="Hapus pesanan"><X size={17} /></button></div><div className="cart-items">{cartItems.length === 0 ? <div className="cart-empty"><div className="empty-cup">☕</div><b>{t('empty')}</b><small>Pesanan akan muncul di sini</small></div> : cartItems.map(p => <div className="cart-row" key={p.id}><div className={`mini-product ${p.color === 'toast' ? 'toast-product' : p.color}`}>{p.icon}</div><div className="cart-product-copy"><b>{p.name}</b><small>{money(p.price)}</small></div><div className="quantity-control"><button aria-label="Kurangi jumlah" onClick={() => changeQty(p.id, -1)}><Minus size={12} /></button><b>{cart[p.id]}</b><button aria-label="Tambah jumlah" onClick={() => changeQty(p.id, 1)}><Plus size={12} /></button></div><strong>{money(p.price * cart[p.id])}</strong></div>)}</div><div className="cart-bottom"><div className="payment-label">METODE PEMBAYARAN</div><div className="payment-options"><button className={payMethod === 'Cash' ? 'chosen' : ''} onClick={() => setPayMethod('Cash')}><Wallet size={16} />Tunai</button><button className={payMethod === 'QRIS' ? 'chosen' : ''} onClick={() => setPayMethod('QRIS')}><CreditCard size={16} />QRIS</button><button className={payMethod === 'Bank Transfer' ? 'chosen' : ''} onClick={() => setPayMethod('Bank Transfer')}><CreditCard size={16} />Transfer bank</button><button className={payMethod === 'Credit/Debit Card' ? 'chosen' : ''} onClick={() => setPayMethod('Credit/Debit Card')}><CreditCard size={16} />Kartu debit/kredit</button></div><div className="total-row"><span>Subtotal</span><b>{money(cartTotal)}</b></div><div className="total-row service-row"><span>Biaya layanan</span><span>{money(0)}</span></div><div className="grand-total"><span>Total</span><b>{money(cartTotal)}</b></div><button className="primary-btn charge-btn" disabled={!cartItems.length} onClick={completeSale}>Bayar sekarang <ArrowUpRight size={16} /></button><small className="sample-cart-note">{demo ? 'Demo memperbarui stok contoh di perangkat ini.' : 'Penjualan disimpan; stok berkurang jika resep bahan sudah diatur.'}</small></div></aside></section>}
@@ -461,6 +494,8 @@ export default function App() {
         {page === 'reports' && (demo ? <Reports t={t} sales={sales} expenses={expenses} products={products} /> : <LiveReports sales={sales.map(s => ({ ...s, amount: s.total }))} expenses={expenses} t={t} />)}
         {page === 'team' && (demo ? <Team t={t} /> : <LiveTeam team={team} t={t} />)}
         {page === 'activity' && <ActivityPage t={t} logs={logs} demo={demo} />}
+        {page === 'history' && (demo ? <ActivityPage t={t} logs={logs} demo /> : <SalesHistory supabase={supabase!} businessId={businessId} isAdmin={isAdmin} notify={notify} />)}
+        {page === 'notifications' && isAdmin && !demo && <NotificationsInbox supabase={supabase!} businessId={businessId} userId={session.user.id} notify={notify} onUnread={setNewOrderCount} />}
       </div><footer className="app-footer"><span>SELERO COFFEE OS <i>·</i> Ternate</span><span>Semua harga dalam IDR <i>·</i> WIT (UTC+9)</span></footer>
     </main>
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><form className="modal-card" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); saveForm() }}><div className="modal-top"><div><span className="eyebrow">SELERO COFFEE</span><h2>{modal === 'expense' ? t('addExpense') : modal === 'ingredient' ? 'Tambah bahan' : t('addStock')}</h2></div><button type="button" className="icon-button" onClick={() => setModal(null)}><X size={18} /></button></div>{modal === 'expense' ? <><label>{t('title')}<input autoFocus value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="e.g. Ice delivery" required /></label><label>{t('category')}<select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}><option>Ingredients</option><option>Electricity</option><option>Water</option><option>Rent</option><option>Salaries</option><option>Internet</option><option>Supplies</option><option>Other</option></select></label><label>{t('amount')}<input type="number" min="1" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} placeholder="150000" required /></label></> : modal === 'ingredient' ? <><label>Nama bahan<input autoFocus value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="contoh: Kopi bubuk" required /></label><label>Satuan<select value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}><option value="g">gram (g)</option><option value="ml">mililiter (ml)</option><option value="pcs">buah / pcs</option></select></label><label>Stok awal<input type="number" min="0" step="0.001" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} required /></label><label>Batas minimum<input type="number" min="0" step="0.001" value={form.low} onChange={e => setForm(f => ({ ...f, low: e.target.value }))} required /></label><label>Biaya per satuan (IDR)<input type="number" min="0" step="0.01" value={form.cost} onChange={e => setForm(f => ({ ...f, cost: e.target.value }))} required /></label></> : <><label>Ingredient<select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}>{stock.map(s => <option key={s.id} value={s.id}>{s.name} · {s.unit}</option>)}</select></label><label>{t('amount')} · amount to add<input type="number" min="1" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} placeholder="500" required /></label></>}<div className="modal-actions"><button type="button" className="secondary-btn" onClick={() => setModal(null)}>{t('cancel')}</button><button className="primary-btn">{t('save')} <Check size={15} /></button></div><small className="sample-cart-note">Sample workspace changes are stored in this session.</small></form></div>}
@@ -485,7 +520,7 @@ function ShiftsSample({ t, shiftOpen, setShiftOpen, sales, log }: any) { return 
 function Shifts({ t, shiftOpen, setShiftOpen, sales, log, demo, supabase, userId, shiftId, onShiftChange, notify }: any) {
   async function toggleShift() {
     if (demo) { setShiftOpen(!shiftOpen); log(shiftOpen ? 'Shift ended · Sample Admin' : 'Shift opened · Sample Admin'); return }
-    if (shiftOpen) { const { error } = await supabase.rpc('close_shift', { shift: shiftId, cash_count: 0 }); if (error) { notify(error.message); return } }
+    if (shiftOpen) { const { error } = await supabase.rpc('close_shift', { shift: shiftId, cash_count: 0 }); if (error) { notify(error.message); return } if (shiftId) void supabase.functions.invoke('dispatch-push', { body: { event: 'shift', id: shiftId } }) }
     else { const { error } = await supabase.rpc('open_shift', { opening_cash: 0 }); if (error) { notify(error.message); return } }
     await onShiftChange(userId); notify(shiftOpen ? 'Shift selesai' : 'Shift dimulai')
   }
