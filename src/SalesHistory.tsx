@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { AlertCircle, ChevronLeft, ChevronRight, Download, Eye, LoaderCircle, Printer, Search, X } from 'lucide-react'
 
-type SaleLine = { product_name: string; quantity: number; unit_price_idr: number; line_total_idr: number }
+type SaleLine = { product_id: string; product_name: string; quantity: number; unit_price_idr: number; line_total_idr: number }
 type Sale = { id: string; total_idr: number; payment_method: string; status: string; created_at: string; cashier_id: string; sale_items: SaleLine[] }
 type Range = 'today' | 'yesterday' | '3d' | '7d' | '30d' | 'month' | 'all' | 'custom'
 const tz = 'Asia/Jayapura'
@@ -12,7 +12,7 @@ const offsetStart = (stamp: string) => `${stamp}T00:00:00+09:00`
 const offsetEnd = (stamp: string) => `${stamp}T23:59:59.999+09:00`
 const shiftDate = (stamp: string, by: number) => { const [y, m, d] = stamp.split('-').map(Number); const value = new Date(Date.UTC(y, m - 1, d + by)); return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, '0')}-${String(value.getUTCDate()).padStart(2, '0')}` }
 
-export function SalesHistory({ supabase, businessId, isAdmin, notify }: { supabase: SupabaseClient; businessId: string; isAdmin: boolean; notify: (message: string, duration?: number) => void }) {
+export function SalesHistory({ supabase, businessId, isAdmin, notify, products }: { supabase: SupabaseClient; businessId: string; isAdmin: boolean; notify: (message: string, duration?: number) => void; products: Array<{ id: string | number; name: string; price: number }> }) {
   const today = day(new Date())
   const [range, setRange] = useState<Range>('today')
   const [from, setFrom] = useState(today)
@@ -28,6 +28,11 @@ export function SalesHistory({ supabase, businessId, isAdmin, notify }: { supaba
   const [selected, setSelected] = useState<Sale | null>(null)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
+  const [editItems, setEditItems] = useState<SaleLine[]>([])
+  const [editPayment, setEditPayment] = useState('Cash')
+  const [editStatus, setEditStatus] = useState('completed')
+  const [editDate, setEditDate] = useState('')
+  const [addProductId, setAddProductId] = useState('')
   const pageSize = 20
 
   const bounds = useMemo(() => {
@@ -43,7 +48,7 @@ export function SalesHistory({ supabase, businessId, isAdmin, notify }: { supaba
   const fetchRows = useCallback(async () => {
     if (!businessId) return
     setLoading(true)
-    let query = supabase.from('sales').select('id,total_idr,payment_method,status,created_at,cashier_id,sale_items(product_name,quantity,unit_price_idr,line_total_idr)', { count: 'exact' }).eq('business_id', businessId)
+    let query = supabase.from('sales').select('id,total_idr,payment_method,status,created_at,cashier_id,sale_items(product_id,product_name,quantity,unit_price_idr,line_total_idr)', { count: 'exact' }).eq('business_id', businessId)
     if (bounds) query = query.gte('created_at', offsetStart(bounds[0])).lte('created_at', offsetEnd(bounds[1]))
     if (payment !== 'all') query = query.eq('payment_method', payment)
     if (status !== 'all') query = query.eq('status', status)
@@ -77,15 +82,23 @@ export function SalesHistory({ supabase, businessId, isAdmin, notify }: { supaba
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['\ufeff', content], { type: 'text/csv;charset=utf-8' })); link.download = `selero-sales-${today}.csv`; link.click(); URL.revokeObjectURL(link.href)
   }
 
-  async function changeStatus() {
-    if (!selected || !reason.trim() || !isAdmin) return
+  function openSale(sale: Sale) {
+    setSelected(sale); setReason(''); setEditItems(sale.sale_items.map(item => ({ ...item }))); setEditPayment(sale.payment_method); setEditStatus(sale.status)
+    const dateLocal = new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(sale.created_at)).replace(' ', 'T')
+    setEditDate(dateLocal); setAddProductId('')
+  }
+
+  async function saveEdit() {
+    if (!selected || !reason.trim() || !isAdmin || !editItems.length || !editDate) return
     setSaving(true)
-    const next = selected.status === 'cancelled' ? 'completed' : 'cancelled'
-    const { error } = await supabase.rpc('admin_set_sale_status', { p_sale_id: selected.id, p_status: next, p_reason: reason.trim() })
+    const next = editStatus
+    const { error } = await supabase.rpc('admin_edit_sale', { p_sale_id: selected.id,
+      p_items: editItems.map(item => ({ product_id: item.product_id, quantity: Number(item.quantity), unit_price_idr: Number(item.unit_price_idr) })),
+      p_payment_method: editPayment, p_created_at: new Date(`${editDate}:00+09:00`).toISOString(), p_status: next, p_reason: reason.trim() })
     setSaving(false)
     if (error) { notify(`Status transaksi belum berubah. ${error.message}`, 8000); return }
     void supabase.functions.invoke('dispatch-push', { body: { event: 'correction', id: selected.id } })
-    setSelected(null); setReason(''); await fetchRows(); notify(next === 'cancelled' ? 'Transaksi dibatalkan dan stok disesuaikan.' : 'Transaksi dipulihkan dan stok disesuaikan.')
+    setSelected(null); setReason(''); await fetchRows(); notify('Transaksi, harga, tanggal, status, dan stok diperbarui. Perubahan tercatat di audit.')
   }
 
   async function requestCorrection() {
@@ -105,11 +118,11 @@ export function SalesHistory({ supabase, businessId, isAdmin, notify }: { supaba
     <div className="history-filters panel"><div className="history-presets">{([['today','Hari ini'],['yesterday','Kemarin'],['3d','3 hari'],['7d','7 hari'],['30d','30 hari'],['month','Bulan ini'],['all','Semua'],['custom','Pilih tanggal']] as [Range,string][]).map(([key,label]) => <button key={key} className={range === key ? 'selected' : ''} onClick={() => setRange(key)}>{label}</button>)}</div>
       {range === 'custom' && <div className="history-dates"><label>Dari<input type="date" value={from} max={to} onChange={event => setFrom(event.target.value)} /></label><label>Sampai<input type="date" value={to} min={from} onChange={event => setTo(event.target.value)} /></label></div>}
       <div className="history-filter-row"><label className="history-search"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Cari nomor pesanan atau menu" /></label><select value={payment} onChange={event => setPayment(event.target.value)} aria-label="Filter metode pembayaran"><option value="all">Semua pembayaran</option>{['Cash','QRIS','Bank Transfer','Transfer','Credit/Debit Card'].map(method => <option key={method}>{method}</option>)}</select><select value={status} onChange={event => setStatus(event.target.value)} aria-label="Filter status"><option value="all">Semua status</option><option value="completed">Selesai</option><option value="cancelled">Dibatalkan</option></select><select value={sort} onChange={event => setSort(event.target.value as 'asc'|'desc')} aria-label="Urutan"><option value="desc">Terbaru</option><option value="asc">Terlama</option></select></div></div>
-    <div className="panel history-table-panel"><div className="table-wrap"><table><thead><tr><th>PESANAN</th><th>MENU</th><th>WAKTU</th><th>PEMBAYARAN</th><th>STATUS</th><th className="align-right">JUMLAH</th><th></th></tr></thead><tbody>{rows.map(sale => <tr key={sale.id}><td className="order-id">{sale.id.slice(0,8).toUpperCase()}</td><td>{sale.sale_items.map(item => `${item.product_name} · ${item.quantity}`).join(', ')}</td><td>{new Intl.DateTimeFormat('id-ID', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' }).format(new Date(sale.created_at))}</td><td>{sale.payment_method}</td><td><span className={`status-pill ${sale.status === 'cancelled' ? 'status-low' : 'status-good'}`}>{sale.status === 'cancelled' ? 'Dibatalkan' : 'Selesai'}</span></td><td className="align-right amount-cell">{money(Number(sale.total_idr))}</td><td><button className="small-action" onClick={() => { setSelected(sale); setReason('') }} aria-label="Detail transaksi"><Eye size={15} /></button></td></tr>)}</tbody></table></div>
+    <div className="panel history-table-panel"><div className="table-wrap"><table><thead><tr><th>PESANAN</th><th>MENU</th><th>WAKTU</th><th>PEMBAYARAN</th><th>STATUS</th><th className="align-right">JUMLAH</th><th></th></tr></thead><tbody>{rows.map(sale => <tr key={sale.id}><td className="order-id">{sale.id.slice(0,8).toUpperCase()}</td><td>{sale.sale_items.map(item => `${item.product_name} · ${item.quantity}`).join(', ')}</td><td>{new Intl.DateTimeFormat('id-ID', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' }).format(new Date(sale.created_at))}</td><td>{sale.payment_method}</td><td><span className={`status-pill ${sale.status === 'cancelled' ? 'status-low' : 'status-good'}`}>{sale.status === 'cancelled' ? 'Dibatalkan' : 'Selesai'}</span></td><td className="align-right amount-cell">{money(Number(sale.total_idr))}</td><td><button className="small-action" onClick={() => openSale(sale)} aria-label="Detail transaksi"><Eye size={15} /></button></td></tr>)}</tbody></table></div>
       {loading && <div className="history-empty"><LoaderCircle size={18} className="login-spinner" />Memuat transaksi…</div>}{!loading && !rows.length && <div className="history-empty"><AlertCircle size={18} />Tidak ada transaksi pada filter ini.</div>}
       <div className="history-pagination"><span>Halaman {page + 1} · {totalRows} transaksi</span><div><button className="secondary-btn" disabled={page === 0 || loading} onClick={() => setPage(value => value - 1)}><ChevronLeft size={15} />Sebelumnya</button><button className="secondary-btn" disabled={loading || (page + 1) * pageSize >= totalRows} onClick={() => setPage(value => value + 1)}>Berikutnya<ChevronRight size={15} /></button></div></div>
     </div>
-    {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><div className="modal-card history-detail" onClick={event => event.stopPropagation()}><div className="modal-top"><div><span className="eyebrow">TRANSAKSI · {selected.id.slice(0,8).toUpperCase()}</span><h2>Detail pesanan</h2></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Tutup"><X size={18} /></button></div><div className="history-detail-meta"><span>{new Intl.DateTimeFormat('id-ID', { timeZone: tz, dateStyle: 'full', timeStyle: 'short' }).format(new Date(selected.created_at))}</span><b>{selected.payment_method} · {selected.status === 'completed' ? 'Selesai' : 'Dibatalkan'}</b></div>{selected.sale_items.map((line,index) => <div className="history-line" key={`${line.product_name}-${index}`}><span>{line.product_name} × {line.quantity}<small>{money(Number(line.unit_price_idr))} / item</small></span><b>{money(Number(line.line_total_idr))}</b></div>)}<div className="history-line history-total"><b>Total transaksi</b><b>{money(Number(selected.total_idr))}</b></div><label className="history-reason">{isAdmin ? 'Alasan perubahan (wajib)' : 'Alasan permintaan koreksi'}<textarea value={reason} onChange={event => setReason(event.target.value)} minLength={3} maxLength={1000} placeholder="Tuliskan alasan agar tercatat di audit" /></label><div className="modal-actions"><button className="secondary-btn" onClick={() => setSelected(null)}>Tutup</button>{isAdmin ? <button className={selected.status === 'completed' ? 'danger-btn' : 'primary-btn'} disabled={saving || reason.trim().length < 3} onClick={changeStatus}>{saving ? 'Menyimpan…' : selected.status === 'completed' ? 'Batalkan transaksi' : 'Pulihkan transaksi'}</button> : <button className="primary-btn" disabled={saving || reason.trim().length < 3} onClick={requestCorrection}>{saving ? 'Mengirim…' : 'Minta koreksi'}</button>}</div></div></div>}
+    {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><div className="modal-card history-detail" onClick={event => event.stopPropagation()}><div className="modal-top"><div><span className="eyebrow">TRANSAKSI · {selected.id.slice(0,8).toUpperCase()}</span><h2>Detail pesanan</h2></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Tutup"><X size={18} /></button></div><div className="history-detail-meta"><span>{new Intl.DateTimeFormat('id-ID', { timeZone: tz, dateStyle: 'full', timeStyle: 'short' }).format(new Date(selected.created_at))}</span><b>{selected.payment_method} · {selected.status === 'completed' ? 'Selesai' : 'Dibatalkan'}</b></div>{isAdmin ? <><div className="history-edit-lines">{editItems.map((line,index) => <div className="history-edit-line" key={`${line.product_id}-${index}`}><b>{line.product_name}</b><label>Jumlah<input type="number" min="1" max="99" value={line.quantity} onChange={event => setEditItems(items => items.map((item,i) => i===index ? { ...item, quantity: Number(event.target.value), line_total_idr: Number(event.target.value)*Number(item.unit_price_idr) } : item))} /></label><label>Harga / item<input type="number" min="0" step="500" value={line.unit_price_idr} onChange={event => setEditItems(items => items.map((item,i) => i===index ? { ...item, unit_price_idr: Number(event.target.value), line_total_idr: Number(event.target.value)*Number(item.quantity) } : item))} /></label><button className="small-action" title="Hapus menu" disabled={editItems.length===1} onClick={() => setEditItems(items => items.filter((_,i)=>i!==index))}><X size={14}/></button></div>)}<div className="history-add-line"><select value={addProductId} onChange={event => setAddProductId(event.target.value)}><option value="">Tambah menu…</option>{products.filter(product => typeof product.id === 'string').map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select><button className="secondary-btn" disabled={!addProductId} onClick={() => { const product=products.find(item=>String(item.id)===addProductId); if(product) setEditItems(items => [...items,{ product_id:addProductId,product_name:product.name,quantity:1,unit_price_idr:product.price,line_total_idr:product.price }]); setAddProductId('') }}>Tambah item</button></div></div><label className="history-reason">Metode pembayaran<select value={editPayment} onChange={event => setEditPayment(event.target.value)}>{['Cash','QRIS','Bank Transfer','Transfer','Credit/Debit Card'].map(method=><option key={method}>{method}</option>)}</select></label><label className="history-reason">Waktu transaksi · Ternate<input type="datetime-local" value={editDate} onChange={event=>setEditDate(event.target.value)} /></label><label className="history-reason">Status transaksi<select value={editStatus} onChange={event=>setEditStatus(event.target.value)}><option value="completed">Selesai</option><option value="cancelled">Dibatalkan</option></select></label></> : editItems.map((line,index) => <div className="history-line" key={`${line.product_name}-${index}`}><span>{line.product_name} × {line.quantity}<small>{money(Number(line.unit_price_idr))} / item</small></span><b>{money(Number(line.line_total_idr))}</b></div>)}<div className="history-line history-total"><b>Total transaksi</b><b>{money(isAdmin ? editItems.reduce((sum,item)=>sum+Number(item.quantity)*Number(item.unit_price_idr),0) : Number(selected.total_idr))}</b></div><label className="history-reason">{isAdmin ? 'Alasan perubahan (wajib)' : 'Alasan permintaan koreksi'}<textarea value={reason} onChange={event => setReason(event.target.value)} minLength={3} maxLength={1000} placeholder="Tuliskan alasan agar tercatat di audit" /></label><div className="modal-actions"><button className="secondary-btn" onClick={() => setSelected(null)}>Tutup</button>{isAdmin ? <button className={editStatus === 'cancelled' ? 'danger-btn' : 'primary-btn'} disabled={saving || reason.trim().length < 3 || !editItems.length || !editDate} onClick={saveEdit}>{saving ? 'Menyimpan…' : 'Simpan perubahan'}</button> : <button className="primary-btn" disabled={saving || reason.trim().length < 3} onClick={requestCorrection}>{saving ? 'Mengirim…' : 'Minta koreksi'}</button>}</div></div></div>}
   </section>
 }
 

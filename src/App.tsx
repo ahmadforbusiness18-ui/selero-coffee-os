@@ -494,7 +494,7 @@ export default function App() {
         {page === 'reports' && (demo ? <Reports t={t} sales={sales} expenses={expenses} products={products} /> : <LiveReports sales={sales.map(s => ({ ...s, amount: s.total }))} expenses={expenses} t={t} />)}
         {page === 'team' && (demo ? <Team t={t} /> : <LiveTeam team={team} t={t} />)}
         {page === 'activity' && <ActivityPage t={t} logs={logs} demo={demo} />}
-        {page === 'history' && (demo ? <ActivityPage t={t} logs={logs} demo /> : <SalesHistory supabase={supabase!} businessId={businessId} isAdmin={isAdmin} notify={notify} />)}
+        {page === 'history' && (demo ? <ActivityPage t={t} logs={logs} demo /> : <SalesHistory supabase={supabase!} businessId={businessId} isAdmin={isAdmin} notify={notify} products={products} />)}
         {page === 'notifications' && isAdmin && !demo && <NotificationsInbox supabase={supabase!} businessId={businessId} userId={session.user.id} notify={notify} onUnread={setNewOrderCount} />}
       </div><footer className="app-footer"><span>SELERO COFFEE OS <i>·</i> Ternate</span><span>Semua harga dalam IDR <i>·</i> WIT (UTC+9)</span></footer>
     </main>

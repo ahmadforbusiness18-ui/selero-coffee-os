@@ -176,6 +176,86 @@ end; $$;
 revoke all on function public.admin_set_sale_status(uuid,text,text) from public;
 grant execute on function public.admin_set_sale_status(uuid,text,text) to authenticated;
 
+create or replace function public.admin_edit_sale(
+  p_sale_id uuid,p_items jsonb,p_payment_method text,p_created_at timestamptz,p_status text,p_reason text
+) returns jsonb language plpgsql security definer set search_path=public
+as $$
+declare
+  old_row public.sales%rowtype;
+  line jsonb;
+  product public.products%rowtype;
+  rec record;
+  old_snapshot jsonb;
+  new_snapshot jsonb:='[]'::jsonb;
+  total_value bigint:=0;
+  qty integer;
+  unit_price bigint;
+  delta numeric;
+begin
+  if not public.is_admin() or auth.uid() is null then raise exception 'Admin permission required'; end if;
+  if jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then raise exception 'At least one sale item is required'; end if;
+  if p_payment_method not in ('Cash','QRIS','Transfer','Bank Transfer','Credit/Debit Card') then raise exception 'Invalid payment method'; end if;
+  if p_created_at is null or p_created_at>now() or length(trim(coalesce(p_reason,'')))<3 then raise exception 'Date and correction reason are required'; end if;
+  if p_status not in ('completed','cancelled') then raise exception 'Invalid sale status'; end if;
+  select * into old_row from public.sales where id=p_sale_id and business_id=public.current_business_id() for update;
+  if not found then raise exception 'Sale not found'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object('product_id',product_id,'product_name',product_name,'quantity',quantity,
+    'unit_price_idr',unit_price_idr,'line_total_idr',line_total_idr) order by id),'[]'::jsonb)
+    into old_snapshot from public.sale_items where sale_id=p_sale_id;
+
+  -- Restore stock for the old completed version before applying the edited version.
+  if old_row.status='completed' then
+    for rec in select i.id,(r.quantity*si.quantity) quantity from public.sale_items si
+      join public.recipes r on r.product_id=si.product_id and r.business_id=old_row.business_id
+      join public.ingredients i on i.id=r.ingredient_id where si.sale_id=p_sale_id order by i.id for update of i loop
+      update public.ingredients set stock=stock+rec.quantity where id=rec.id;
+      insert into public.inventory_movements(business_id,ingredient_id,user_id,quantity_delta,reason,reference_id)
+        values(old_row.business_id,rec.id,auth.uid(),rec.quantity,'adjustment',p_sale_id);
+    end loop;
+  end if;
+
+  for line in select value from jsonb_array_elements(p_items) loop
+    qty:=(line->>'quantity')::integer;
+    unit_price:=(line->>'unit_price_idr')::bigint;
+    if qty<1 or qty>99 or unit_price<0 then raise exception 'Invalid quantity or price'; end if;
+    select * into product from public.products where id=(line->>'product_id')::uuid and business_id=old_row.business_id;
+    if not found then raise exception 'Menu item does not belong to this business'; end if;
+    total_value:=total_value+(unit_price*qty);
+  end loop;
+
+  delete from public.sale_items where sale_id=p_sale_id;
+  for line in select value from jsonb_array_elements(p_items) loop
+    qty:=(line->>'quantity')::integer; unit_price:=(line->>'unit_price_idr')::bigint;
+    select * into product from public.products where id=(line->>'product_id')::uuid and business_id=old_row.business_id;
+    insert into public.sale_items(sale_id,product_id,product_name,unit_price_idr,quantity,line_total_idr)
+      values(p_sale_id,product.id,product.name,unit_price,qty,unit_price*qty);
+    new_snapshot:=new_snapshot||jsonb_build_array(jsonb_build_object('product_id',product.id,'product_name',product.name,
+      'quantity',qty,'unit_price_idr',unit_price,'line_total_idr',unit_price*qty));
+    if p_status='completed' then
+      for rec in select i.id,i.name,i.stock,i.active,(r.quantity*qty) quantity from public.recipes r
+        join public.ingredients i on i.id=r.ingredient_id where r.product_id=product.id and r.business_id=old_row.business_id order by i.id for update of i loop
+        if not rec.active or rec.stock<rec.quantity then raise exception 'Not enough stock for corrected sale: %',rec.name; end if;
+        update public.ingredients set stock=stock-rec.quantity where id=rec.id;
+        insert into public.inventory_movements(business_id,ingredient_id,user_id,quantity_delta,reason,reference_id)
+          values(old_row.business_id,rec.id,auth.uid(),-rec.quantity,'adjustment',p_sale_id);
+      end loop;
+    end if;
+  end loop;
+  update public.sales set total_idr=total_value,payment_method=p_payment_method,created_at=p_created_at,status=p_status where id=p_sale_id;
+  insert into public.audit_logs(business_id,actor_id,action,entity,entity_id,details)
+    values(old_row.business_id,auth.uid(),'sale_corrected','sales',p_sale_id::text,
+      jsonb_build_object('before',jsonb_build_object('items',old_snapshot,'total_idr',old_row.total_idr,'payment_method',old_row.payment_method,'created_at',old_row.created_at,'status',old_row.status),
+        'after',jsonb_build_object('items',new_snapshot,'total_idr',total_value,'payment_method',p_payment_method,'created_at',p_created_at,'status',p_status),
+        'reason',trim(p_reason)));
+  insert into public.notifications(business_id,recipient_id,category,title,body,payload)
+    select old_row.business_id,p.id,'correction','Transaksi diperbarui admin',
+      'Pesanan '||upper(left(p_sale_id::text,8))||' · '||trim(p_reason),jsonb_build_object('sale_id',p_sale_id,'status',p_status)
+    from public.profiles p where p.business_id=old_row.business_id and p.role='admin' and p.active;
+  return jsonb_build_object('sale_id',p_sale_id,'total_idr',total_value,'status',p_status);
+end; $$;
+revoke all on function public.admin_edit_sale(uuid,jsonb,text,timestamptz,text,text) from public;
+grant execute on function public.admin_edit_sale(uuid,jsonb,text,timestamptz,text,text) to authenticated;
+
 create or replace function public.create_sale_correction_request(p_sale_id uuid, p_reason text)
 returns uuid language plpgsql security definer set search_path=public
 as $$
