@@ -228,15 +228,10 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   }
 
   const kpis = [
-    { label: 'Total revenue', value: money(revenue), previous: priorRevenue, icon: CircleDollarSign, tone: 'green', sub: 'POS + historical finance entries' },
-    { label: 'POS orders', value: sales.length.toLocaleString('en-US'), previous: previousSales.length, icon: ShoppingBag, tone: 'green', sub: 'Completed POS transactions', count: true },
     { label: 'Drinks sold', value: drinksSold.toLocaleString('en-US'), previous: priorDrinksSold, icon: Coffee, tone: 'green', sub: 'POS items + manually recorded drinks', count: true },
-    { label: 'Cost of goods sold', value: money(cogs), previous: previousCogs, icon: Package, tone: 'amber', sub: 'Ingredient usage · estimated' },
-    { label: 'Gross profit', value: money(gross), previous: priorGross, icon: TrendingUp, tone: gross < 0 ? 'red' : 'green', sub: 'Revenue less COGS' },
+    { label: 'Gross profit', value: money(gross), previous: priorGross, icon: TrendingUp, tone: gross < 0 ? 'red' : 'green', sub: 'Revenue less estimated ingredient cost' },
     { label: 'Operating expenses', value: money(operating), previous: priorOperating, icon: Wallet, tone: 'red', sub: 'Excludes stock purchases' },
-    { label: 'Stock purchases', value: money(stockPurchases), previous: priorStockPurchases, icon: ArrowDownRight, tone: 'amber', sub: 'Ingredients and restocking' },
     { label: costIncomplete ? 'Estimated net profit' : 'Net profit', value: money(net), previous: priorNet, icon: net < 0 ? TrendingDown : Activity, tone: net < 0 ? 'red' : 'green', sub: costIncomplete ? 'May be overstated · recipe costs missing' : 'Gross profit less expenses' },
-    { label: 'Cash after spending', value: money(cashAfterSpending), previous: priorCashAfterSpending, icon: Wallet, tone: cashAfterSpending < 0 ? 'red' : 'green', sub: 'Revenue less expenses and stock purchases' },
   ]
 
   return <div className="executive-dashboard">
