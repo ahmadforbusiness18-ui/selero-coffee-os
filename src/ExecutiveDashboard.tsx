@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, CircleDollarSign, Coffee, CreditCard, Download, Package, RefreshCw, Search, ShoppingBag, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
+import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Coffee, CreditCard, Download, Package, RefreshCw, Search, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 
 type StockItem = { id: string; name: string; amount: number; unit: string; low: number }
 type Sale = { id: string; total_idr: number; payment_method: string; created_at: string; status: string; cashier_id: string; sale_items: Array<{ product_id: string; product_name: string; quantity: number; line_total_idr: number }> }
@@ -131,8 +131,6 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   const priorStockPurchases = previousExpenses.filter(e => isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + previousManualEntries.filter(e => e.entry_type === 'stock').reduce((n, e) => n + Number(e.amount_idr), 0)
   const gross = revenue - cogs, priorGross = priorRevenue - previousCogs
   const net = gross - operating, priorNet = priorGross - priorOperating
-  const cashAfterSpending = revenue - operating - stockPurchases
-  const priorCashAfterSpending = priorRevenue - priorOperating - priorStockPurchases
   const allCosts = cogs + operating
   const averageOrder = sales.length ? posRevenue / sales.length : 0
   const productRows = useMemo(() => {
