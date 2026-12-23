@@ -17,9 +17,9 @@ const dateEndIso = (value: string) => dateStartIso(moveTernateDate(value, 1))
 const dateRangeLabel = (value: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jayapura', dateStyle: 'medium' }).format(new Date(`${value}T12:00:00+09:00`))
 const zeroFinance: FinanceTotals = { sales_idr: 0, cash_idr: 0, noncash_idr: 0, order_count: 0, cups: 0, manual_sales_idr: 0, manual_cups: 0, operating_expense_idr: 0, stock_purchase_idr: 0, consumed_cost_idr: 0 }
 
-export function FinanceCenter({ supabase, businessId, userId, notify, onManageSource }: { supabase: SupabaseClient; businessId: string; userId: string; notify: (message: string, duration?: number) => void; onManageSource: (page: 'expenses' | 'history', from: string, until: string) => void }) {
-  const [from, setFrom] = useState(monthStart(todayInTernate()))
-  const [until, setUntil] = useState(todayInTernate())
+export function FinanceCenter({ supabase, businessId, userId, notify, onManageSource, initialRange }: { supabase: SupabaseClient; businessId: string; userId: string; notify: (message: string, duration?: number) => void; onManageSource: (page: 'expenses' | 'history', from: string, until: string) => void; initialRange?: { from: string; until: string } | null }) {
+  const [from, setFrom] = useState(initialRange?.from || monthStart(todayInTernate()))
+  const [until, setUntil] = useState(initialRange?.until || todayInTernate())
   const [totals, setTotals] = useState<FinanceTotals>(zeroFinance)
   const [lifetime, setLifetime] = useState<FinanceTotals>(zeroFinance)
   const [entries, setEntries] = useState<FinanceEntry[]>([])
@@ -37,8 +37,11 @@ export function FinanceCenter({ supabase, businessId, userId, notify, onManageSo
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  useEffect(() => { if (initialRange) { setFrom(initialRange.from); setUntil(initialRange.until) } }, [initialRange?.from, initialRange?.until])
+
   async function refresh() {
     setBusy(true); setError('')
+    if (!from || !until || until < from) { setError(`Invalid selected date range: ${from || 'missing'} to ${until || 'missing'}`); setBusy(false); return }
     const settings = await supabase.from('business_financial_settings').select('initial_investment_idr,investment_start_date').eq('business_id', businessId).maybeSingle()
     if (settings.error) { setError('Apply the finance database migration before using this page.'); setBusy(false); return }
     const currentDate = todayInTernate()
@@ -53,8 +56,10 @@ export function FinanceCenter({ supabase, businessId, userId, notify, onManageSo
       supabase.from('business_financial_entries').select('id,entry_type,title,amount_idr,units,occurred_on').eq('business_id', businessId).gte('occurred_on', from).lte('occurred_on', until).order('occurred_on', { ascending: false }).limit(100),
       supabase.rpc('finance_daily_summary', { p_from: from, p_until: until }),
     ])
-    const failure = rangeResult.error || lifetimeResult.error || entryResult.error || dayResult.error
-    if (failure) setError(failure.message.includes('finance_summary') || failure.message.includes('finance_daily_summary') || failure.message.includes('schema cache') ? 'Apply the finance and business-day database migrations, then refresh this page.' : `Could not load finance records: ${failure.message}`)
+    if (rangeResult.error) setError(`Selected-period summary (${from} to ${until}) failed: ${rangeResult.error.message}`)
+    else if (lifetimeResult.error) setError(`Investment summary (${lifetimeStart} to ${currentDate}) failed: ${lifetimeResult.error.message}`)
+    else if (entryResult.error) setError(`Finance entries failed: ${entryResult.error.message}`)
+    else if (dayResult.error) setError(`Daily register (${from} to ${until}) failed: ${dayResult.error.message}`)
     else {
       setTotals({ ...zeroFinance, ...(rangeResult.data?.[0] || {}) })
       setLifetime({ ...zeroFinance, ...(lifetimeResult.data?.[0] || {}) })
