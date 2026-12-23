@@ -101,7 +101,7 @@ begin
       coalesce((select sum(si.quantity) from pos_sales ps2 join public.sale_items si on si.sale_id=ps2.id where ps2.day=b.day),0)::bigint cups
     from bounds b left join pos_sales ps on ps.day=b.day group by b.day
   ),
-  manual as (select occurred_on day,
+  finance_entries as (select occurred_on as business_day,
     coalesce(sum(amount_idr) filter(where entry_type='sales'),0)::bigint revenue,
     coalesce(sum(units) filter(where entry_type='sales'),0)::bigint cups,
     coalesce(sum(amount_idr) filter(where entry_type='expense'),0)::bigint expense,
@@ -111,15 +111,16 @@ begin
     coalesce(sum(e.amount_idr) filter(where lower(e.category) not in ('ingredients','bahan','restock','stock')),0)::bigint expense,
     coalesce(sum(e.amount_idr) filter(where lower(e.category) in ('ingredients','bahan','restock','stock')),0)::bigint stock
     from bounds b left join public.expenses e on e.business_id=biz and e.occurred_at>=b.start_at and e.occurred_at<b.end_at group by b.day)
-  select b.day,coalesce(bd.status,'not opened'),(p.revenue+coalesce(m.revenue,0))::bigint,
-    p.orders,(p.cups+coalesce(m.cups,0))::bigint,
-    (coalesce(e.expense,0)+coalesce(m.expense,0))::bigint,
-    (coalesce(e.stock,0)+coalesce(m.stock,0))::bigint,
-    (p.revenue+coalesce(m.revenue,0)-coalesce(e.expense,0)-coalesce(m.expense,0)-coalesce(e.stock,0)-coalesce(m.stock,0))::bigint,
+  select b.day,coalesce(bd.status,'not opened'),(p.revenue+coalesce(f.revenue,0))::bigint,
+    p.orders,(p.cups+coalesce(f.cups,0))::bigint,
+    (coalesce(e.expense,0)+coalesce(f.expense,0))::bigint,
+    (coalesce(e.stock,0)+coalesce(f.stock,0))::bigint,
+    (p.revenue+coalesce(f.revenue,0)-coalesce(e.expense,0)-coalesce(f.expense,0)-coalesce(e.stock,0)-coalesce(f.stock,0))::bigint,
     coalesce(bd.opening_cash_idr,0),bd.counted_cash_idr
-  from bounds b join pos p on p.day=b.day left join manual m on m.day=b.day left join expenses e on e.day=b.day
+  from bounds b join pos p on p.day=b.day left join finance_entries f on f.business_day=b.day left join expenses e on e.day=b.day
   left join public.business_days bd on bd.business_id=biz and bd.business_date=b.day
   order by b.day desc;
 end; $$;
 revoke all on function public.finance_daily_summary(date,date) from public;
 grant execute on function public.finance_daily_summary(date,date) to authenticated;
+
