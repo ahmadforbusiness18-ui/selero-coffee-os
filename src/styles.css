@@ -192,3 +192,5 @@ body{overflow-x:hidden;min-height:100vh;min-height:100dvh;}
 
 .exec-data-note-warning{border-color:#f1d5cb;background:#fff8f5;color:#8c4b3d}
 
+
+.exec-kpi-actions{display:flex;align-items:center;gap:5px}.exec-kpi-edit{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:23px;padding:0 6px;border:1px solid var(--exec-line);border-radius:6px;background:#fff;color:#526a58;font:inherit;font-size:8px;font-weight:600;cursor:pointer;white-space:nowrap}.exec-kpi-edit:hover{background:#f3f7f3;border-color:#b9cabb}.exec-kpi-edit:focus-visible{outline:2px solid #477d50;outline-offset:2px}@media(max-width:600px){.exec-kpi-edit{width:23px;padding:0}.exec-kpi-edit span{display:none}}
