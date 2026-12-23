@@ -1,5 +1,5 @@
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, Check, CircleDollarSign, Pencil, Plus, ShieldCheck, ShoppingBag, Trash2, Wallet, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const money = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value)
@@ -36,14 +36,17 @@ export function FinanceCenter({ supabase, businessId, userId, notify, onManageSo
   const [showCapitalForm, setShowCapitalForm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const requestId = useRef(0)
 
   useEffect(() => { if (initialRange) { setFrom(initialRange.from); setUntil(initialRange.until) } }, [initialRange?.from, initialRange?.until])
 
   async function refresh() {
+    const request = ++requestId.current
     setBusy(true); setError('')
     if (!from || !until || until < from) { setError(`Invalid selected date range: ${from || 'missing'} to ${until || 'missing'}`); setBusy(false); return }
     const settings = await supabase.from('business_financial_settings').select('initial_investment_idr,investment_start_date').eq('business_id', businessId).maybeSingle()
-    if (settings.error) { setError('Apply the finance database migration before using this page.'); setBusy(false); return }
+    if (request !== requestId.current) return
+    if (settings.error) { setError(`Finance settings failed: ${settings.error.message}`); setBusy(false); return }
     const currentDate = todayInTernate()
     const investmentStart = settings.data?.investment_start_date || monthStart(currentDate)
     // A saved investment start date may be later than the current business date.
@@ -56,6 +59,7 @@ export function FinanceCenter({ supabase, businessId, userId, notify, onManageSo
       supabase.from('business_financial_entries').select('id,entry_type,title,amount_idr,units,occurred_on').eq('business_id', businessId).gte('occurred_on', from).lte('occurred_on', until).order('occurred_on', { ascending: false }).limit(100),
       supabase.rpc('finance_daily_summary', { p_from: from, p_until: until }),
     ])
+    if (request !== requestId.current) return
     if (rangeResult.error) setError(`Selected-period summary (${from} to ${until}) failed: ${rangeResult.error.message}`)
     else if (lifetimeResult.error) setError(`Investment summary (${lifetimeStart} to ${currentDate}) failed: ${lifetimeResult.error.message}`)
     else if (entryResult.error) setError(`Finance entries failed: ${entryResult.error.message}`)
@@ -175,6 +179,7 @@ export function LiveExpenses({ supabase, businessId, isAdmin, refreshKey, initia
   const [from, setFrom] = useState(initialRange?.from || today)
   const [until, setUntil] = useState(initialRange?.until || today)
   const [expenses, setExpenses] = useState<Array<{ id: string; title: string; category: string; amount_idr: number; occurred_at: string }>>([])
+  const [manualCosts, setManualCosts] = useState<Array<{ id: string; title: string; entry_type: 'expense' | 'stock'; amount_idr: number; occurred_on: string }>>([])
   const [salesTotal, setSalesTotal] = useState(0)
   const [manualSalesTotal, setManualSalesTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -191,23 +196,28 @@ export function LiveExpenses({ supabase, businessId, isAdmin, refreshKey, initia
       setLoading(true); setError('')
       const queries = await Promise.all([
         supabase.from('expenses').select('id,title,category,amount_idr,occurred_at').eq('business_id', businessId).gte('occurred_at', dateStartIso(from)).lt('occurred_at', dateEndIso(until)).order('occurred_at', { ascending: false }).limit(5000),
-        supabase.from('sales').select('total_idr,created_at').eq('business_id', businessId).gte('created_at', dateStartIso(from)).lt('created_at', dateEndIso(until)).limit(5000),
-        isAdmin ? supabase.from('business_financial_entries').select('amount_idr,occurred_on').eq('business_id', businessId).eq('entry_type', 'sales').gte('occurred_on', from).lte('occurred_on', until).limit(5000) : Promise.resolve({ data: [], error: null } as any),
+        supabase.from('sales').select('total_idr,status,created_at').eq('business_id', businessId).gte('created_at', dateStartIso(from)).lt('created_at', dateEndIso(until)).limit(5000),
+        isAdmin ? supabase.from('business_financial_entries').select('id,title,entry_type,amount_idr,occurred_on').eq('business_id', businessId).in('entry_type', ['sales', 'expense', 'stock']).gte('occurred_on', from).lte('occurred_on', until).limit(5000) : Promise.resolve({ data: [], error: null } as any),
       ])
       if (!active) return
       const [expenseResult, salesResult, manualResult] = queries
       const failure = expenseResult.error || salesResult.error || manualResult.error
       if (failure) { setError(`${english ? 'Could not load expense accounts' : 'Gagal memuat data pengeluaran'}: ${failure.message}`); setLoading(false); return }
       setExpenses(expenseResult.data || [])
-      setSalesTotal((salesResult.data || []).reduce((sum: number, sale: any) => sum + Number(sale.total_idr), 0))
-      setManualSalesTotal((manualResult.data || []).reduce((sum: number, entry: any) => sum + Number(entry.amount_idr), 0))
+      setSalesTotal((salesResult.data || []).filter((sale: any) => sale.status !== 'cancelled').reduce((sum: number, sale: any) => sum + Number(sale.total_idr), 0))
+      const manual = manualResult.data || []
+      setManualSalesTotal(manual.filter((entry: any) => entry.entry_type === 'sales').reduce((sum: number, entry: any) => sum + Number(entry.amount_idr), 0))
+      setManualCosts(manual.filter((entry: any) => entry.entry_type === 'expense' || entry.entry_type === 'stock'))
       setLoading(false)
     }
     void loadPeriod()
     return () => { active = false }
   }, [supabase, businessId, isAdmin, from, until, english, refreshKey, localRevision])
 
-  const expenseTotal = expenses.reduce((sum, item) => sum + Number(item.amount_idr), 0)
+  const isStock = (category: string) => /^(ingredients?|bahan( baku)?|restock(ing)?|stock( purchases?)?|inventory)$/i.test(category.trim())
+  const operatingExpenseTotal = expenses.filter(item => !isStock(item.category)).reduce((sum, item) => sum + Number(item.amount_idr), 0) + manualCosts.filter(item => item.entry_type === 'expense').reduce((sum, item) => sum + Number(item.amount_idr), 0)
+  const stockPurchaseTotal = expenses.filter(item => isStock(item.category)).reduce((sum, item) => sum + Number(item.amount_idr), 0) + manualCosts.filter(item => item.entry_type === 'stock').reduce((sum, item) => sum + Number(item.amount_idr), 0)
+  const expenseTotal = operatingExpenseTotal + stockPurchaseTotal
   const revenue = salesTotal + manualSalesTotal
   const netAfterExpenses = revenue - expenseTotal
   function selectDay(day: string) { setFrom(day); setUntil(day) }
@@ -220,8 +230,8 @@ export function LiveExpenses({ supabase, businessId, isAdmin, refreshKey, initia
     <div className="page-heading"><div><span className="eyebrow">{english ? 'FINANCE · EXPENSES' : 'KEUANGAN · PENGELUARAN'}</span><h1>{t('expenses')}<span>.</span></h1><p>{english ? 'Record expenses on their actual dates and review the net for any period.' : 'Catat pengeluaran sesuai tanggalnya dan lihat saldo bersih untuk periode pilihan.'}</p></div><button className="primary-btn" onClick={addForSelectedDate}><Plus size={16} />{english ? `Add expense for ${dateRangeLabel(until)}` : `Tambah pengeluaran · ${dateRangeLabel(until)}`}</button></div>
     <section className="finance-filter panel expenses-period-filter"><div><span className="eyebrow">{english ? 'REPORTING PERIOD' : 'PERIODE LAPORAN'}</span><b>{english ? 'Pick a day or review a full month' : 'Pilih satu hari atau tinjau sebulan penuh'}</b></div><label>{english ? 'From' : 'Dari'}<input type="date" value={from} max={until} onChange={e => setFrom(e.target.value)} /></label><label>{english ? 'To' : 'Sampai'}<input type="date" value={until} min={from} max={today} onChange={e => setUntil(e.target.value)} /></label><button className="secondary-btn" onClick={() => selectDay(today)}>{english ? 'Today' : 'Hari ini'}</button><button className="secondary-btn" onClick={selectThisMonth}>{english ? 'This month' : 'Bulan ini'}</button><button className="secondary-btn" onClick={selectPreviousMonth}>{english ? 'Last month' : 'Bulan lalu'}</button></section>
     {error && <div className="finance-error"><ShieldCheck size={18} /><div><b>{english ? 'Expense data could not be loaded' : 'Data pengeluaran tidak dapat dimuat'}</b><p>{error}</p></div></div>}
-    <section className="finance-kpis expenses-kpis"><div className="finance-kpi"><span><Wallet size={16} />{english ? 'Total expenses' : 'Total pengeluaran'}</span><b>{money(expenseTotal)}</b><small>{expenses.length} {english ? 'records in selected period' : 'catatan pada periode ini'}</small></div><div className="finance-kpi"><span><CircleDollarSign size={16} />{english ? 'Recorded sales' : 'Penjualan tercatat'}</span><b>{money(revenue)}</b><small>{english ? 'POS sales and historical sales entries' : 'Pesanan POS dan catatan penjualan lama'}</small></div><div className={`finance-kpi ${netAfterExpenses < 0 ? 'expense-net-loss' : 'expense-net-positive'}`}><span><ArrowDownLeft size={16} />{english ? 'Net after expenses' : 'Bersih setelah pengeluaran'}</span><b>{money(netAfterExpenses)}</b><small>{english ? 'Sales minus expenses · before recipe costs' : 'Penjualan dikurangi pengeluaran · sebelum biaya resep'}</small></div></section>
-    <section className="panel expense-list expenses-range-list"><div className="panel-header"><div><span className="eyebrow">{english ? 'EXPENSE LEDGER' : 'DAFTAR PENGELUARAN'}</span><h2>{english ? 'Expenses by date' : 'Pengeluaran berdasarkan tanggal'}<span>.</span></h2></div><span className="activity-count">{dateRangeLabel(from)} — {dateRangeLabel(until)}</span></div><div className="table-wrap"><table><thead><tr><th>{english ? 'DATE' : 'TANGGAL'}</th><th>{english ? 'DESCRIPTION' : 'KETERANGAN'}</th><th>{english ? 'CATEGORY' : 'KATEGORI'}</th><th className="align-right">{english ? 'AMOUNT' : 'JUMLAH'}</th>{isAdmin && <th className="align-right">{english ? 'ACTIONS' : 'TINDAKAN'}</th>}</tr></thead><tbody>{expenses.map(item => <tr key={item.id}><td>{new Intl.DateTimeFormat(english ? 'en-US' : 'id-ID', { timeZone: 'Asia/Jayapura', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.occurred_at))}</td><td>{item.title}</td><td>{item.category}</td><td className="align-right amount-cell">{money(Number(item.amount_idr))}</td>{isAdmin && <td className="align-right expense-row-actions"><button className="icon-button" aria-label={english ? `Edit ${item.title}` : `Ubah ${item.title}`} title={english ? 'Edit expense' : 'Ubah pengeluaran'} onClick={() => onEdit(item)}><Pencil size={14} /></button><button className="icon-button expense-delete-button" aria-label={english ? `Delete ${item.title}` : `Hapus ${item.title}`} title={english ? 'Delete expense' : 'Hapus pengeluaran'} onClick={() => void deleteExpense(item)}><Trash2 size={14} /></button></td>}</tr>)}</tbody><tfoot><tr><td colSpan={isAdmin ? 4 : 3}>{english ? 'Period total' : 'Total periode'}</td><td className="align-right amount-cell">{money(expenseTotal)}</td>{isAdmin && <td />}</tr></tfoot></table></div>{loading ? <div className="finance-loading">{english ? 'Loading period totals…' : 'Memuat total periode…'}</div> : expenses.length === 0 && <p className="empty-logs">{english ? 'No expenses recorded in this date range.' : 'Belum ada pengeluaran pada rentang tanggal ini.'}</p>}</section>
+    <section className="finance-kpis expenses-kpis"><div className="finance-kpi"><span><Wallet size={16} />{english ? 'Total spending' : 'Total pengeluaran'}</span><b>{money(expenseTotal)}</b><small>{expenses.length + manualCosts.length} {english ? 'expense and stock records' : 'catatan pengeluaran dan stok'}</small></div><div className="finance-kpi"><span><Wallet size={16} />{english ? 'Operating expenses' : 'Biaya operasional'}</span><b>{money(operatingExpenseTotal)}</b><small>{english ? 'Utilities, wages, ice, and other daily costs' : 'Listrik, air, es, upah, dan biaya harian lainnya'}</small></div><div className="finance-kpi"><span><ArrowDownLeft size={16} />{english ? 'Stock purchases' : 'Pembelian stok'}</span><b>{money(stockPurchaseTotal)}</b><small>{english ? 'Ingredients and restocking' : 'Bahan baku dan pengisian stok'}</small></div><div className="finance-kpi"><span><CircleDollarSign size={16} />{english ? 'Recorded sales' : 'Penjualan tercatat'}</span><b>{money(revenue)}</b><small>{english ? 'POS sales and historical sales entries' : 'Pesanan POS dan catatan penjualan lama'}</small></div><div className={`finance-kpi ${netAfterExpenses < 0 ? 'expense-net-loss' : 'expense-net-positive'}`}><span><ArrowDownLeft size={16} />{english ? 'Cash after spending' : 'Sisa setelah pengeluaran'}</span><b>{money(netAfterExpenses)}</b><small>{english ? 'Sales minus operating costs and stock purchases' : 'Penjualan dikurangi biaya operasional dan stok'}</small></div></section>
+    <section className="panel expense-list expenses-range-list"><div className="panel-header"><div><span className="eyebrow">{english ? 'EXPENSE LEDGER' : 'DAFTAR PENGELUARAN'}</span><h2>{english ? 'Expenses by date' : 'Pengeluaran berdasarkan tanggal'}<span>.</span></h2></div><span className="activity-count">{dateRangeLabel(from)} — {dateRangeLabel(until)}</span></div><div className="table-wrap"><table><thead><tr><th>{english ? 'DATE' : 'TANGGAL'}</th><th>{english ? 'DESCRIPTION' : 'KETERANGAN'}</th><th>{english ? 'CATEGORY' : 'KATEGORI'}</th><th className="align-right">{english ? 'AMOUNT' : 'JUMLAH'}</th>{isAdmin && <th className="align-right">{english ? 'ACTIONS' : 'TINDAKAN'}</th>}</tr></thead><tbody>{[...expenses.map(item => ({ ...item, source: 'expense' as const })), ...manualCosts.map(item => ({ id: item.id, title: item.title, category: item.entry_type === 'stock' ? 'Stock purchase' : 'Operating expense', amount_idr: item.amount_idr, occurred_at: `${item.occurred_on}T12:00:00+09:00`, source: 'finance' as const }))].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map(item => <tr key={`${item.source}-${item.id}`}><td>{new Intl.DateTimeFormat(english ? 'en-US' : 'id-ID', { timeZone: 'Asia/Jayapura', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.occurred_at))}</td><td>{item.title}</td><td>{item.category}</td><td className="align-right amount-cell">{money(Number(item.amount_idr))}</td>{isAdmin && <td className="align-right expense-row-actions">{item.source === 'expense' ? <><button className="icon-button" aria-label={english ? `Edit ${item.title}` : `Ubah ${item.title}`} title={english ? 'Edit expense' : 'Ubah pengeluaran'} onClick={() => onEdit(item)}><Pencil size={14} /></button><button className="icon-button expense-delete-button" aria-label={english ? `Delete ${item.title}` : `Hapus ${item.title}`} title={english ? 'Delete expense' : 'Hapus pengeluaran'} onClick={() => void deleteExpense(item)}><Trash2 size={14} /></button></> : <span className="finance-entry-source">{english ? 'Edit in Finance' : 'Ubah di Finance'}</span>}</td>}</tr>)}</tbody><tfoot><tr><td colSpan={isAdmin ? 4 : 3}>{english ? 'Period total' : 'Total periode'}</td><td className="align-right amount-cell">{money(expenseTotal)}</td>{isAdmin && <td />}</tr></tfoot></table></div>{loading ? <div className="finance-loading">{english ? 'Loading period totals…' : 'Memuat total periode…'}</div> : expenses.length + manualCosts.length === 0 && <p className="empty-logs">{english ? 'No expenses recorded in this date range.' : 'Belum ada pengeluaran pada rentang tanggal ini.'}</p>}</section>
     {!isAdmin && <p className="finance-note expenses-scope-note">{english ? 'Your account only shows sales and expense records allowed by your staff permissions.' : 'Akun ini hanya menampilkan catatan penjualan dan pengeluaran sesuai izin staf.'}</p>}
   </>
 }
