@@ -11,6 +11,10 @@ type FinanceEntry = { id: string; entry_type: 'sales' | 'expense' | 'stock'; tit
 type DailyFinance = { business_date: string; day_status: string; revenue_idr: number; order_count: number; cups: number; expense_idr: number; stock_idr: number; net_idr: number; opening_cash_idr: number; counted_cash_idr: number | null }
 const todayInTernate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jayapura' }).format(new Date())
 const monthStart = (value: string) => `${value.slice(0, 7)}-01`
+const moveTernateDate = (value: string, amount: number) => { const date = new Date(`${value}T12:00:00+09:00`); date.setDate(date.getDate() + amount); return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jayapura' }).format(date) }
+const dateStartIso = (value: string) => new Date(`${value}T00:00:00+09:00`).toISOString()
+const dateEndIso = (value: string) => dateStartIso(moveTernateDate(value, 1))
+const dateRangeLabel = (value: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jayapura', dateStyle: 'medium' }).format(new Date(`${value}T12:00:00+09:00`))
 const zeroFinance: FinanceTotals = { sales_idr: 0, cash_idr: 0, noncash_idr: 0, order_count: 0, cups: 0, manual_sales_idr: 0, manual_cups: 0, operating_expense_idr: 0, stock_purchase_idr: 0, consumed_cost_idr: 0 }
 
 export function FinanceCenter({ supabase, businessId, userId, notify }: { supabase: SupabaseClient; businessId: string; userId: string; notify: (message: string, duration?: number) => void }) {
@@ -155,10 +159,56 @@ function Metric({ icon, label, value, sub }: { icon: ReactNode; label: string; v
   return <div className="metric-card"><div className="metric-head"><span className="metric-icon green">{icon}</span></div><span className="metric-label">{label}</span><b className="metric-value">{value}</b><small className="metric-sub">{sub}</small></div>
 }
 
-export function LiveExpenses({ expenses, onAdd, t }: { expenses: Row[]; onAdd: () => void; t: Translate }) {
-  const total = expenses.reduce((sum, item) => sum + item.amount, 0)
+export function LiveExpenses({ supabase, businessId, isAdmin, refreshKey, onAdd, t }: { supabase: SupabaseClient; businessId: string; isAdmin: boolean; refreshKey: number; onAdd: (day: string) => void; t: Translate }) {
+  const today = todayInTernate()
+  const [from, setFrom] = useState(today)
+  const [until, setUntil] = useState(today)
+  const [expenses, setExpenses] = useState<Array<{ id: string; title: string; category: string; amount_idr: number; occurred_at: string }>>([])
+  const [salesTotal, setSalesTotal] = useState(0)
+  const [manualSalesTotal, setManualSalesTotal] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const english = t('overview') === 'Overview'
-  return <><div className="page-heading"><div><span className="eyebrow">{english ? 'FINANCE · EXPENSES' : 'KEUANGAN · PENGELUARAN'}</span><h1>{t('expenses')}<span>.</span></h1><p>{english ? 'Actual expenses recorded today.' : 'Pengeluaran aktual yang dicatat hari ini.'}</p></div><button className="primary-btn" onClick={onAdd}><Plus size={16} />{t('addExpense')}</button></div><div className="inventory-summary"><div><span>{english ? 'TODAY’S ENTRIES' : 'ENTRI HARI INI'}</span><b>{expenses.length}</b><small>{english ? 'records' : 'rekaman'}</small></div><div><span>{english ? 'TODAY’S TOTAL' : 'TOTAL HARI INI'}</span><b>{money(total)}</b><small>{english ? 'actual amount' : 'jumlah aktual'}</small></div><div><span>{english ? 'DATE' : 'TANGGAL'}</span><b>{new Intl.DateTimeFormat(english ? 'en-US' : 'id-ID', { timeZone: 'Asia/Jayapura', dateStyle: 'medium' }).format(new Date())}</b><small>Ternate</small></div></div><div className="panel expense-list"><div className="panel-header"><div><span className="eyebrow">{english ? 'TODAY' : 'HARI INI'}</span><h2>{t('expenses')}<span>.</span></h2></div></div><div className="table-wrap"><table><thead><tr><th>{t('title')}</th><th>{t('category')}</th><th>{english ? 'DATE' : 'TANGGAL'}</th><th className="align-right">{t('amount')}</th></tr></thead><tbody>{expenses.map(item => <tr key={item.id}><td>{item.title}</td><td>{item.category}</td><td>{item.date}</td><td className="align-right amount-cell">{money(item.amount)}</td></tr>)}</tbody></table></div>{expenses.length === 0 && <p className="empty-logs">{english ? 'No expenses recorded today.' : 'Belum ada pengeluaran yang dicatat hari ini.'}</p>}</div></>
+
+  useEffect(() => {
+    let active = true
+    async function loadPeriod() {
+      if (!from || !until || from > until) { setError(english ? 'Choose a start date on or before the end date.' : 'Pilih tanggal mulai yang tidak melewati tanggal akhir.'); setExpenses([]); setSalesTotal(0); setManualSalesTotal(0); setLoading(false); return }
+      setLoading(true); setError('')
+      const queries = await Promise.all([
+        supabase.from('expenses').select('id,title,category,amount_idr,occurred_at').eq('business_id', businessId).gte('occurred_at', dateStartIso(from)).lt('occurred_at', dateEndIso(until)).order('occurred_at', { ascending: false }).limit(5000),
+        supabase.from('sales').select('total_idr,created_at').eq('business_id', businessId).gte('created_at', dateStartIso(from)).lt('created_at', dateEndIso(until)).limit(5000),
+        isAdmin ? supabase.from('business_financial_entries').select('amount_idr,occurred_on').eq('business_id', businessId).eq('entry_type', 'sales').gte('occurred_on', from).lte('occurred_on', until).limit(5000) : Promise.resolve({ data: [], error: null } as any),
+      ])
+      if (!active) return
+      const [expenseResult, salesResult, manualResult] = queries
+      const failure = expenseResult.error || salesResult.error || manualResult.error
+      if (failure) { setError(`${english ? 'Could not load expense accounts' : 'Gagal memuat data pengeluaran'}: ${failure.message}`); setLoading(false); return }
+      setExpenses(expenseResult.data || [])
+      setSalesTotal((salesResult.data || []).reduce((sum: number, sale: any) => sum + Number(sale.total_idr), 0))
+      setManualSalesTotal((manualResult.data || []).reduce((sum: number, entry: any) => sum + Number(entry.amount_idr), 0))
+      setLoading(false)
+    }
+    void loadPeriod()
+    return () => { active = false }
+  }, [supabase, businessId, isAdmin, from, until, english, refreshKey])
+
+  const expenseTotal = expenses.reduce((sum, item) => sum + Number(item.amount_idr), 0)
+  const revenue = salesTotal + manualSalesTotal
+  const netAfterExpenses = revenue - expenseTotal
+  function selectDay(day: string) { setFrom(day); setUntil(day) }
+  function selectThisMonth() { setFrom(monthStart(today)); setUntil(today) }
+  function selectPreviousMonth() { const firstOfThisMonth = monthStart(today); const lastOfPreviousMonth = moveTernateDate(firstOfThisMonth, -1); setFrom(monthStart(lastOfPreviousMonth)); setUntil(lastOfPreviousMonth) }
+  function addForSelectedDate() { onAdd(until) }
+
+  return <>
+    <div className="page-heading"><div><span className="eyebrow">{english ? 'FINANCE · EXPENSES' : 'KEUANGAN · PENGELUARAN'}</span><h1>{t('expenses')}<span>.</span></h1><p>{english ? 'Record expenses on their actual dates and review the net for any period.' : 'Catat pengeluaran sesuai tanggalnya dan lihat saldo bersih untuk periode pilihan.'}</p></div><button className="primary-btn" onClick={addForSelectedDate}><Plus size={16} />{english ? `Add expense for ${dateRangeLabel(until)}` : `Tambah pengeluaran · ${dateRangeLabel(until)}`}</button></div>
+    <section className="finance-filter panel expenses-period-filter"><div><span className="eyebrow">{english ? 'REPORTING PERIOD' : 'PERIODE LAPORAN'}</span><b>{english ? 'Pick a day or review a full month' : 'Pilih satu hari atau tinjau sebulan penuh'}</b></div><label>{english ? 'From' : 'Dari'}<input type="date" value={from} max={until} onChange={e => setFrom(e.target.value)} /></label><label>{english ? 'To' : 'Sampai'}<input type="date" value={until} min={from} max={today} onChange={e => setUntil(e.target.value)} /></label><button className="secondary-btn" onClick={() => selectDay(today)}>{english ? 'Today' : 'Hari ini'}</button><button className="secondary-btn" onClick={selectThisMonth}>{english ? 'This month' : 'Bulan ini'}</button><button className="secondary-btn" onClick={selectPreviousMonth}>{english ? 'Last month' : 'Bulan lalu'}</button></section>
+    {error && <div className="finance-error"><ShieldCheck size={18} /><div><b>{english ? 'Expense data could not be loaded' : 'Data pengeluaran tidak dapat dimuat'}</b><p>{error}</p></div></div>}
+    <section className="finance-kpis expenses-kpis"><div className="finance-kpi"><span><Wallet size={16} />{english ? 'Total expenses' : 'Total pengeluaran'}</span><b>{money(expenseTotal)}</b><small>{expenses.length} {english ? 'records in selected period' : 'catatan pada periode ini'}</small></div><div className="finance-kpi"><span><CircleDollarSign size={16} />{english ? 'Recorded sales' : 'Penjualan tercatat'}</span><b>{money(revenue)}</b><small>{english ? 'POS sales and historical sales entries' : 'Pesanan POS dan catatan penjualan lama'}</small></div><div className={`finance-kpi ${netAfterExpenses < 0 ? 'expense-net-loss' : 'expense-net-positive'}`}><span><ArrowDownLeft size={16} />{english ? 'Net after expenses' : 'Bersih setelah pengeluaran'}</span><b>{money(netAfterExpenses)}</b><small>{english ? 'Sales minus expenses · before recipe costs' : 'Penjualan dikurangi pengeluaran · sebelum biaya resep'}</small></div></section>
+    <section className="panel expense-list expenses-range-list"><div className="panel-header"><div><span className="eyebrow">{english ? 'EXPENSE LEDGER' : 'DAFTAR PENGELUARAN'}</span><h2>{english ? 'Expenses by date' : 'Pengeluaran berdasarkan tanggal'}<span>.</span></h2></div><span className="activity-count">{dateRangeLabel(from)} — {dateRangeLabel(until)}</span></div><div className="table-wrap"><table><thead><tr><th>{english ? 'DATE' : 'TANGGAL'}</th><th>{english ? 'DESCRIPTION' : 'KETERANGAN'}</th><th>{english ? 'CATEGORY' : 'KATEGORI'}</th><th className="align-right">{english ? 'AMOUNT' : 'JUMLAH'}</th></tr></thead><tbody>{expenses.map(item => <tr key={item.id}><td>{new Intl.DateTimeFormat(english ? 'en-US' : 'id-ID', { timeZone: 'Asia/Jayapura', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.occurred_at))}</td><td>{item.title}</td><td>{item.category}</td><td className="align-right amount-cell">{money(Number(item.amount_idr))}</td></tr>)}</tbody><tfoot><tr><td colSpan={3}>{english ? 'Period total' : 'Total periode'}</td><td className="align-right amount-cell">{money(expenseTotal)}</td></tr></tfoot></table></div>{loading ? <div className="finance-loading">{english ? 'Loading period totals…' : 'Memuat total periode…'}</div> : expenses.length === 0 && <p className="empty-logs">{english ? 'No expenses recorded in this date range.' : 'Belum ada pengeluaran pada rentang tanggal ini.'}</p>}</section>
+    {!isAdmin && <p className="finance-note expenses-scope-note">{english ? 'Your account only shows sales and expense records allowed by your staff permissions.' : 'Akun ini hanya menampilkan catatan penjualan dan pengeluaran sesuai izin staf.'}</p>}
+  </>
 }
 
 export function LiveReports({ sales, expenses, t }: { sales: Row[]; expenses: Row[]; t: Translate }) {
@@ -182,3 +232,4 @@ export function LiveInventory({ stock, products, onAddStock, onAddIngredient, on
   const value = stock.reduce((sum, item) => sum + item.amount * item.cost, 0)
   return <><div className="page-heading"><div><span className="eyebrow">OPERATIONS · INGREDIENTS</span><h1>{t('inventory')}<span>.</span></h1><p>Current ingredient levels and recipe consumption.</p></div><div className="top-actions"><button className="secondary-btn" onClick={onAddIngredient}><Plus size={16} />Add ingredient</button><button className="primary-btn" onClick={onAddStock}><Plus size={16} />{t('addStock')}</button></div></div><div className="inventory-summary"><div><span>ACTIVE INGREDIENTS</span><b>{stock.length}</b><small>tracked items</small></div><div><span>LOW STOCK</span><b className="summary-alert">{lowCount}</b><small>needs attention</small></div><div><span>ESTIMATED VALUE</span><b>{money(value)}</b><small>based on unit cost</small></div></div><div className="panel inventory-panel"><div className="table-wrap"><table className="inventory-table"><thead><tr><th>INGREDIENT</th><th>QUANTITY</th><th>{t('status')}</th><th className="align-right">ACTIONS</th></tr></thead><tbody>{stock.map(item => <tr key={item.id}><td><div className="ingredient-cell"><span className="ingredient-icon">📦</span><div><b>{item.name}</b><small>Minimum {item.low} {item.unit}</small></div></div></td><td>{item.amount.toLocaleString('en-US')} {item.unit}</td><td><span className={`status-pill ${item.amount <= item.low ? 'status-low' : 'status-good'}`}><i />{item.amount <= item.low ? t('low') : t('inStock')}</span></td><td className="align-right"><button className="small-action" onClick={() => onQuickAdd(item.id)}><Plus size={14} />{t('addStock')} 500</button></td></tr>)}</tbody></table></div>{stock.length === 0 && <p className="empty-logs">Add ingredients in the database first.</p>}</div><div className="panel expense-list recipe-manager"><div className="panel-header"><div><span className="eyebrow">MENU · STOCK USAGE</span><h2>Set menu recipes<span>.</span></h2></div></div><p className="recipe-help">Enter the ingredient quantity used for one serving. Use the same unit as the ingredient (g, ml, or pcs). Cashiers cannot save a sale when no recipe is configured.</p>{!stock.length ? <div className="empty-logs">Add ingredients first, then configure each menu recipe.</div> : <><div className="recipe-form"><label>Menu item<select value={selectedProduct?.id ?? ''} onChange={e => setProductId(e.target.value)}>{products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Ingredient<select value={ingredientId || stock[0]?.id || ''} onChange={e => setIngredientId(e.target.value)}>{stock.map(item => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}</select></label><label>Quantity per serving<input type="number" min="0.001" step="0.001" value={quantity} onChange={e => setQuantity(e.target.value)} placeholder="e.g. 18" /></label><button className="primary-btn" disabled={!selectedProduct || !stock.length || Number(quantity) <= 0} onClick={() => { if (selectedProduct && stock.length && Number(quantity) > 0) { onSaveRecipe(String(selectedProduct.id), ingredientId || stock[0].id, Number(quantity)); setQuantity('') } }}>Save recipe <Plus size={15} /></button></div>{selectedProduct && <div className="recipe-current"><b>{selectedProduct.name}</b>{Object.entries(selectedProduct.recipe).length ? Object.entries(selectedProduct.recipe).map(([id, amount]) => { const ingredient = stock.find(item => item.id === id); return <span key={id}>{ingredient?.name ?? 'Ingredient'} · {amount} {ingredient?.unit ?? ''}</span> }) : <small>No ingredients configured yet.</small>}</div>}</>}</div></>
 }
+
