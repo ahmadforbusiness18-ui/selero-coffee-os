@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, CircleDollarSign, CreditCard, Download, Package, RefreshCw, Search, ShoppingBag, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
+import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, CircleDollarSign, Coffee, CreditCard, Download, Package, RefreshCw, Search, ShoppingBag, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 
 type StockItem = { id: string; name: string; amount: number; unit: string; low: number }
 type Sale = { id: string; total_idr: number; payment_method: string; created_at: string; status: string; cashier_id: string; sale_items: Array<{ product_id: string; product_name: string; quantity: number; line_total_idr: number }> }
@@ -123,10 +123,16 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   const priorPosRevenue = previousSales.reduce((n, s) => n + Number(s.total_idr), 0)
   const revenue = posRevenue + manualEntries.filter(e => e.entry_type === 'sales').reduce((n, e) => n + Number(e.amount_idr), 0)
   const priorRevenue = priorPosRevenue + previousManualEntries.filter(e => e.entry_type === 'sales').reduce((n, e) => n + Number(e.amount_idr), 0)
+  const drinksSold = sales.reduce((n, sale) => n + (sale.sale_items || []).reduce((items, item) => items + Number(item.quantity), 0), 0) + manualEntries.filter(e => e.entry_type === 'sales').reduce((n, e) => n + Number(e.units), 0)
+  const priorDrinksSold = previousSales.reduce((n, sale) => n + (sale.sale_items || []).reduce((items, item) => items + Number(item.quantity), 0), 0) + previousManualEntries.filter(e => e.entry_type === 'sales').reduce((n, e) => n + Number(e.units), 0)
   const operating = expenses.filter(e => !isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + manualEntries.filter(e => e.entry_type === 'expense').reduce((n, e) => n + Number(e.amount_idr), 0)
   const priorOperating = previousExpenses.filter(e => !isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + previousManualEntries.filter(e => e.entry_type === 'expense').reduce((n, e) => n + Number(e.amount_idr), 0)
+  const stockPurchases = expenses.filter(e => isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + manualEntries.filter(e => e.entry_type === 'stock').reduce((n, e) => n + Number(e.amount_idr), 0)
+  const priorStockPurchases = previousExpenses.filter(e => isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + previousManualEntries.filter(e => e.entry_type === 'stock').reduce((n, e) => n + Number(e.amount_idr), 0)
   const gross = revenue - cogs, priorGross = priorRevenue - previousCogs
   const net = gross - operating, priorNet = priorGross - priorOperating
+  const cashAfterSpending = revenue - operating - stockPurchases
+  const priorCashAfterSpending = priorRevenue - priorOperating - priorStockPurchases
   const allCosts = cogs + operating
   const averageOrder = sales.length ? posRevenue / sales.length : 0
   const productRows = useMemo(() => {
@@ -223,11 +229,14 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
 
   const kpis = [
     { label: 'Total revenue', value: money(revenue), previous: priorRevenue, icon: CircleDollarSign, tone: 'green', sub: 'POS + historical finance entries' },
-    { label: 'Total orders', value: sales.length.toLocaleString('en-US'), previous: previousSales.length, icon: ShoppingBag, tone: 'green', sub: 'Completed transactions', count: true },
+    { label: 'POS orders', value: sales.length.toLocaleString('en-US'), previous: previousSales.length, icon: ShoppingBag, tone: 'green', sub: 'Completed POS transactions', count: true },
+    { label: 'Drinks sold', value: drinksSold.toLocaleString('en-US'), previous: priorDrinksSold, icon: Coffee, tone: 'green', sub: 'POS items + manually recorded drinks', count: true },
     { label: 'Cost of goods sold', value: money(cogs), previous: previousCogs, icon: Package, tone: 'amber', sub: 'Ingredient usage · estimated' },
     { label: 'Gross profit', value: money(gross), previous: priorGross, icon: TrendingUp, tone: gross < 0 ? 'red' : 'green', sub: 'Revenue less COGS' },
     { label: 'Operating expenses', value: money(operating), previous: priorOperating, icon: Wallet, tone: 'red', sub: 'Excludes stock purchases' },
-    { label: 'Net profit', value: money(net), previous: priorNet, icon: net < 0 ? TrendingDown : Activity, tone: net < 0 ? 'red' : 'green', sub: 'Gross profit less expenses' },
+    { label: 'Stock purchases', value: money(stockPurchases), previous: priorStockPurchases, icon: ArrowDownRight, tone: 'amber', sub: 'Ingredients and restocking' },
+    { label: costIncomplete ? 'Estimated net profit' : 'Net profit', value: money(net), previous: priorNet, icon: net < 0 ? TrendingDown : Activity, tone: net < 0 ? 'red' : 'green', sub: costIncomplete ? 'May be overstated · recipe costs missing' : 'Gross profit less expenses' },
+    { label: 'Cash after spending', value: money(cashAfterSpending), previous: priorCashAfterSpending, icon: Wallet, tone: cashAfterSpending < 0 ? 'red' : 'green', sub: 'Revenue less expenses and stock purchases' },
   ]
 
   return <div className="executive-dashboard">
@@ -236,6 +245,7 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
     <div className="exec-data-note"><Activity size={16} /><span>Operating expenses include entries dated in this range. Rent and salaries are not prorated because the current expense records do not store recurring schedules.</span></div>
     {error && <div className="exec-error"><Activity size={17} /><div><b>Some dashboard data could not be loaded.</b><p>{error}</p></div></div>}
     {costIncomplete && <div className="exec-data-note"><Activity size={16} /><span><b>COGS is incomplete or estimated.</b> It uses current recipe and ingredient costs because historical cost snapshots are unavailable. Manual historical sales have no product breakdown, so their revenue is included but ingredient cost cannot be estimated.</span></div>}
+    {costIncomplete && <div className="exec-data-note exec-data-note-warning"><Activity size={16} /><span><b>Net profit may be overstated.</b> Add missing recipes and ingredient costs for sold items. Stock purchases are shown separately in cash after spending because buying stock is not the same as using it.</span></div>}
     {loading && !sales.length ? <div className="exec-loading"><i /><i /><i /><i /><i /><i /></div> : <>
       <section className="exec-kpi-grid">{kpis.map(k => { const Icon = k.icon; const change = pct(Number(k.value.replace(/[^\d-]/g, '')) || 0, Number(k.previous) || 0); const positive = k.label === 'Operating expenses' || k.label === 'Cost of goods sold' ? change <= 0 : change >= 0; return <article className={`exec-kpi tone-${k.tone}`} key={k.label}><div className="exec-kpi-top"><span className="exec-kpi-icon"><Icon size={18} /></span><span className={`exec-change ${positive ? 'is-good' : 'is-bad'}`}>{positive ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{Math.abs(change).toFixed(1)}%</span></div><small>{k.label}</small><strong>{k.value}</strong><span className="exec-kpi-sub">{k.sub}</span><span className="exec-compare">vs previous {period === 'today' ? 'day' : `${Math.max(1, Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1)} days`}</span></article> })}</section>
       <section className="exec-main-grid"><article className="exec-card exec-chart-card"><div className="exec-card-head"><div><span className="exec-overline">FINANCIAL PERFORMANCE</span><h2>Revenue &amp; profit</h2><p>{money(revenue)} revenue in the selected period</p></div><div className="exec-chart-switch">{(['line', 'bar', 'area'] as const).map(type => <button key={type} className={chartType === type ? 'selected' : ''} onClick={() => setChartType(type)}>{type === 'line' ? 'Line' : type === 'bar' ? 'Bars' : 'Area'}</button>)}</div></div><div className="exec-chart-legend">{([{ key: 'revenue', label: 'Revenue', color: '#15803d' }, { key: 'gross', label: 'Gross profit', color: '#65a30d' }, { key: 'net', label: 'Net profit', color: '#16a34a' }, { key: 'costs', label: 'Total costs', color: '#dc6b52' }] as const).map(s => <button key={s.key} className={!visible[s.key] ? 'muted' : ''} onClick={() => setVisible(v => ({ ...v, [s.key]: !v[s.key] }))}><i style={{ background: s.color }} />{s.label}</button>)}</div><FinancialChart data={chartRows} type={chartType} visible={visible} /></article>
