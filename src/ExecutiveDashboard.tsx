@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Coffee, CreditCard, Download, Package, Pencil, RefreshCw, Search, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 
@@ -16,7 +16,7 @@ const startIso = (day: string) => new Date(`${day}T00:00:00+09:00`).toISOString(
 const endIso = (day: string) => new Date(`${addDays(day, 1)}T00:00:00+09:00`).toISOString()
 const money = (n: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number.isFinite(n) ? n : 0)
 const dateLabel = (value: string) => new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(`${value}T12:00:00+09:00`))
-const isStockExpense = (category: string) => ['ingredients', 'bahan', 'restock', 'stock', 'inventory'].includes(category.trim().toLowerCase())
+const isStockExpense = (category: string) => /^(ingredients?|bahan( baku)?|restock(ing)?|stock( purchases?)?|inventory)$/i.test(category.trim())
 const pct = (current: number, previous: number) => previous ? ((current - previous) / Math.abs(previous)) * 100 : current ? 100 : 0
 
 export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPage, onEdit, notify }: { supabase: SupabaseClient; businessId: string; userId: string; stock: StockItem[]; setPage: (page: 'reports' | 'inventory') => void; onEdit: (page: 'finance' | 'expenses' | 'inventory', from: string, until: string) => void; notify: (message: string, duration?: number) => void }) {
@@ -48,6 +48,7 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   const [sort, setSort] = useState<'newest' | 'revenue' | 'profit'>('newest')
   const [page, setTablePage] = useState(0)
   const [detail, setDetail] = useState<DayRow | null>(null)
+  const requestId = useRef(0)
 
   const setPreset = (next: Period) => {
     setPeriod(next)
@@ -61,21 +62,23 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   }
 
   const refresh = useCallback(async () => {
+    const request = ++requestId.current
     setLoading(true); setError('')
     const rangeDays = Math.max(1, Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1)
     const previousUntil = addDays(from, -1)
     const previousFrom = addDays(previousUntil, -(rangeDays - 1))
     const [salesResult, expensesResult, ingredientsResult, recipesResult, entriesResult, teamResult, settingsResult, monthResult, monthEntriesResult] = await Promise.all([
-      supabase.from('sales').select('id,total_idr,payment_method,created_at,cashier_id,sale_items(product_id,product_name,quantity,line_total_idr)').eq('business_id', businessId).gte('created_at', startIso(previousFrom)).lt('created_at', endIso(until)).order('created_at', { ascending: false }).limit(5000),
+      supabase.from('sales').select('id,total_idr,payment_method,status,created_at,cashier_id,sale_items(product_id,product_name,quantity,line_total_idr)').eq('business_id', businessId).gte('created_at', startIso(previousFrom)).lt('created_at', endIso(until)).order('created_at', { ascending: false }).limit(5000),
       supabase.from('expenses').select('id,title,category,amount_idr,occurred_at').eq('business_id', businessId).gte('occurred_at', startIso(previousFrom)).lt('occurred_at', endIso(until)).order('occurred_at', { ascending: false }).limit(5000),
       supabase.from('ingredients').select('id,unit_cost_idr').eq('business_id', businessId),
       supabase.from('recipes').select('product_id,ingredient_id,quantity').eq('business_id', businessId),
       supabase.from('business_financial_entries').select('id,entry_type,title,amount_idr,units,occurred_on').eq('business_id', businessId).gte('occurred_on', previousFrom).lte('occurred_on', until).order('occurred_on', { ascending: false }).limit(5000),
       supabase.from('profiles').select('id,full_name').eq('business_id', businessId),
       supabase.from('business_financial_settings').select('monthly_revenue_target_idr').eq('business_id', businessId).maybeSingle(),
-      supabase.from('sales').select('id,total_idr,created_at').eq('business_id', businessId).gte('created_at', startIso(`${today().slice(0, 7)}-01`)).lt('created_at', endIso(today())).limit(5000),
+      supabase.from('sales').select('id,total_idr,status,created_at').eq('business_id', businessId).gte('created_at', startIso(`${today().slice(0, 7)}-01`)).lt('created_at', endIso(today())).limit(5000),
       supabase.from('business_financial_entries').select('id,entry_type,amount_idr,occurred_on').eq('business_id', businessId).eq('entry_type', 'sales').gte('occurred_on', `${today().slice(0, 7)}-01`).lte('occurred_on', today()).limit(5000),
     ])
+    if (request !== requestId.current) return
     const failed = [salesResult, expensesResult, ingredientsResult, recipesResult, entriesResult, teamResult].find(r => r.error)
     if (failed?.error) { setError(`Could not load dashboard data: ${failed.error.message}`); setLoading(false); return }
     const inRange = (rows: any[]) => (rows || []).filter((s: any) => s.status !== 'cancelled')
