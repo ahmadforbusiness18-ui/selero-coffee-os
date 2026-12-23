@@ -187,3 +187,6 @@ body{overflow-x:hidden;min-height:100vh;min-height:100dvh;}
 
 .finance-cash-kpi{background:#f6f5f0;border-color:#e9e5d9}.finance-cash-kpi.expense-net-positive>b{color:#4f755f}.finance-cash-kpi.expense-net-loss>b{color:#a86152}
 
+.finance-kpi{position:relative}.finance-kpi-edit{position:absolute;right:9px;top:9px;display:inline-flex;align-items:center;gap:3px;padding:4px 6px;border:1px solid #e8e6df;border-radius:5px;background:#fff;color:#647588;font:600 9px Manrope,sans-serif;cursor:pointer}.finance-kpi-edit:hover{background:#edf1f3;border-color:#cdd5dc}.finance-kpi>span{padding-right:43px}
+
+
