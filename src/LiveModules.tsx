@@ -41,11 +41,15 @@ export function FinanceCenter({ supabase, businessId, userId, notify, onManageSo
     setBusy(true); setError('')
     const settings = await supabase.from('business_financial_settings').select('initial_investment_idr,investment_start_date').eq('business_id', businessId).maybeSingle()
     if (settings.error) { setError('Apply the finance database migration before using this page.'); setBusy(false); return }
-    const investmentStart = settings.data?.investment_start_date || monthStart(todayInTernate())
+    const currentDate = todayInTernate()
+    const investmentStart = settings.data?.investment_start_date || monthStart(currentDate)
+    // A saved investment start date may be later than the current business date.
+    // Keep the lifetime summary range valid so it cannot block the selected-period finance view.
+    const lifetimeStart = investmentStart > currentDate ? currentDate : investmentStart
     setCapital(String(settings.data?.initial_investment_idr ?? 0)); setCapitalDate(investmentStart)
     const [rangeResult, lifetimeResult, entryResult, dayResult] = await Promise.all([
       supabase.rpc('finance_summary', { p_from: from, p_until: until }),
-      supabase.rpc('finance_summary', { p_from: investmentStart, p_until: todayInTernate() }),
+      supabase.rpc('finance_summary', { p_from: lifetimeStart, p_until: currentDate }),
       supabase.from('business_financial_entries').select('id,entry_type,title,amount_idr,units,occurred_on').eq('business_id', businessId).gte('occurred_on', from).lte('occurred_on', until).order('occurred_on', { ascending: false }).limit(100),
       supabase.rpc('finance_daily_summary', { p_from: from, p_until: until }),
     ])
