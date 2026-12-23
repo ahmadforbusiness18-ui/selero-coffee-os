@@ -222,7 +222,7 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   }
 
   const kpis = [
-    { label: 'Total revenue', value: money(revenue), previous: priorRevenue, icon: CircleDollarSign, tone: 'green', sub: 'Completed POS sales' },
+    { label: 'Total revenue', value: money(revenue), previous: priorRevenue, icon: CircleDollarSign, tone: 'green', sub: 'POS + historical finance entries' },
     { label: 'Total orders', value: sales.length.toLocaleString('en-US'), previous: previousSales.length, icon: ShoppingBag, tone: 'green', sub: 'Completed transactions', count: true },
     { label: 'Cost of goods sold', value: money(cogs), previous: previousCogs, icon: Package, tone: 'amber', sub: 'Ingredient usage · estimated' },
     { label: 'Gross profit', value: money(gross), previous: priorGross, icon: TrendingUp, tone: gross < 0 ? 'red' : 'green', sub: 'Revenue less COGS' },
