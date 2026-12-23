@@ -64,14 +64,14 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
     const previousUntil = addDays(from, -1)
     const previousFrom = addDays(previousUntil, -(rangeDays - 1))
     const [salesResult, expensesResult, movementsResult, ingredientsResult, recipesResult, teamResult, settingsResult, monthResult] = await Promise.all([
-      supabase.from('sales').select('id,total_idr,payment_method,created_at,status,cashier_id,sale_items(product_id,product_name,quantity,line_total_idr)').eq('business_id', businessId).gte('created_at', startIso(previousFrom)).lt('created_at', endIso(until)).order('created_at', { ascending: false }).limit(5000),
+      supabase.from('sales').select('id,total_idr,payment_method,created_at,cashier_id,sale_items(product_id,product_name,quantity,line_total_idr)').eq('business_id', businessId).gte('created_at', startIso(previousFrom)).lt('created_at', endIso(until)).order('created_at', { ascending: false }).limit(5000),
       supabase.from('expenses').select('id,title,category,amount_idr,occurred_at').eq('business_id', businessId).gte('occurred_at', startIso(previousFrom)).lt('occurred_at', endIso(until)).order('occurred_at', { ascending: false }).limit(5000),
       supabase.from('inventory_movements').select('reference_id,ingredient_id,quantity_delta,created_at').eq('business_id', businessId).eq('reason', 'sale').lt('created_at', endIso(until)).gte('created_at', startIso(previousFrom)).limit(10000),
       supabase.from('ingredients').select('id,unit_cost_idr').eq('business_id', businessId),
       supabase.from('recipes').select('product_id,ingredient_id,quantity').eq('business_id', businessId),
       supabase.from('profiles').select('id,full_name').eq('business_id', businessId),
       supabase.from('business_financial_settings').select('monthly_revenue_target_idr').eq('business_id', businessId).maybeSingle(),
-      supabase.from('sales').select('id,total_idr,status,created_at').eq('business_id', businessId).gte('created_at', startIso(`${today().slice(0, 7)}-01`)).lt('created_at', endIso(today())).limit(5000),
+      supabase.from('sales').select('id,total_idr,created_at').eq('business_id', businessId).gte('created_at', startIso(`${today().slice(0, 7)}-01`)).lt('created_at', endIso(today())).limit(5000),
     ])
     const failed = [salesResult, expensesResult, movementsResult, ingredientsResult, recipesResult, teamResult].find(r => r.error)
     if (failed?.error) { setError(`Could not load dashboard data: ${failed.error.message}`); setLoading(false); return }
