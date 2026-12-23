@@ -127,8 +127,6 @@ export function ExecutiveDashboard({ supabase, businessId, userId, stock, setPag
   const priorDrinksSold = previousSales.reduce((n, sale) => n + (sale.sale_items || []).reduce((items, item) => items + Number(item.quantity), 0), 0) + previousManualEntries.filter(e => e.entry_type === 'sales').reduce((n, e) => n + Number(e.units), 0)
   const operating = expenses.filter(e => !isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + manualEntries.filter(e => e.entry_type === 'expense').reduce((n, e) => n + Number(e.amount_idr), 0)
   const priorOperating = previousExpenses.filter(e => !isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + previousManualEntries.filter(e => e.entry_type === 'expense').reduce((n, e) => n + Number(e.amount_idr), 0)
-  const stockPurchases = expenses.filter(e => isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + manualEntries.filter(e => e.entry_type === 'stock').reduce((n, e) => n + Number(e.amount_idr), 0)
-  const priorStockPurchases = previousExpenses.filter(e => isStockExpense(e.category)).reduce((n, e) => n + Number(e.amount_idr), 0) + previousManualEntries.filter(e => e.entry_type === 'stock').reduce((n, e) => n + Number(e.amount_idr), 0)
   const gross = revenue - cogs, priorGross = priorRevenue - previousCogs
   const net = gross - operating, priorNet = priorGross - priorOperating
   const allCosts = cogs + operating
