@@ -196,7 +196,7 @@ export function LiveExpenses({ supabase, businessId, isAdmin, refreshKey, initia
       setLoading(true); setError('')
       const queries = await Promise.all([
         supabase.from('expenses').select('id,title,category,amount_idr,occurred_at').eq('business_id', businessId).gte('occurred_at', dateStartIso(from)).lt('occurred_at', dateEndIso(until)).order('occurred_at', { ascending: false }).limit(5000),
-        supabase.from('sales').select('total_idr,status,created_at').eq('business_id', businessId).gte('created_at', dateStartIso(from)).lt('created_at', dateEndIso(until)).limit(5000),
+        supabase.from('sales').select('total_idr,created_at').eq('business_id', businessId).gte('created_at', dateStartIso(from)).lt('created_at', dateEndIso(until)).limit(5000),
         isAdmin ? supabase.from('business_financial_entries').select('id,title,entry_type,amount_idr,occurred_on').eq('business_id', businessId).in('entry_type', ['sales', 'expense', 'stock']).gte('occurred_on', from).lte('occurred_on', until).limit(5000) : Promise.resolve({ data: [], error: null } as any),
       ])
       if (!active) return
